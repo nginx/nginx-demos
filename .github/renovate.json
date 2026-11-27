@@ -1,7 +1,7 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
   "extends": [
-    "config:recommended"
+    "config:best-practices"
   ],
   "commitMessageLowerCase": "never",
   "labels": [
@@ -36,12 +36,11 @@
       "separateMinorPatch": false
     },
     {
-      "description": "Automerge patch updates, and digest updates that don't follow a moving tag such as latest",
+      "description": "Automerge patch updates, and digest updates (a new image or commit behind the same tag)",
       "matchUpdateTypes": [
         "patch",
         "digest"
       ],
-      "matchCurrentValue": "!/^latest$/",
       "automerge": true
     },
     {
@@ -60,16 +59,6 @@
       ],
       "matchCurrentVersion": "!/^v?0\\./",
       "automerge": true
-    },
-    {
-      "description": "Don't pin GitHub Actions to commit digests",
-      "matchManagers": [
-        "github-actions"
-      ],
-      "matchUpdateTypes": [
-        "digest"
-      ],
-      "enabled": false
     }
   ]
 }
