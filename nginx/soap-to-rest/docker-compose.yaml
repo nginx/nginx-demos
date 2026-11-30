@@ -12,7 +12,7 @@ services:
     volumes:
       - ./ldap/ldif:/ldif:ro
     healthcheck:
-      test: ["CMD-SHELL", "ldapadd -x -D cn=admin,dc=example,dc=org -w admin -H ldap://localhost -f /ldif/setup.ldif || exit 0"]
+      test: ["CMD-SHELL", "ldapadd -c -x -D cn=admin,dc=example,dc=org -w admin -H ldap://localhost -f /ldif/setup.ldif || exit 0"]
       interval: 10s
       timeout: 5s
       retries: 2

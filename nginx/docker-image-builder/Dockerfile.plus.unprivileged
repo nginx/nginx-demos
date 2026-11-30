@@ -18,7 +18,7 @@ RUN apt-get -y update \
   && addgroup --system --gid $GID nginx \
   && adduser --system --disabled-login --ingroup nginx --no-create-home --home /nonexistent --gecos "nginx user" --shell /bin/false --uid $UID nginx \
   && addgroup --system --gid 1001 nginx-agent \
-  && usermod nginx -G nginx-agent 
+  && usermod nginx -G nginx-agent
 
 # Use certificate and key from secret
 RUN --mount=type=secret,id=nginx-crt,dst=/etc/ssl/nginx/nginx-repo.crt,mode=0644 \
