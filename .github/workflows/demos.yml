@@ -59,9 +59,10 @@ jobs:
 
       - name: Lint shell scripts with shellcheck
         run: |
+          shellcheck_img="koalaman/shellcheck:v0.11.0@sha256:61862eba1fcf09a484ebcc6feea46f1782532571a34ed51fedf90dd25f925a8d"
           mapfile -t scripts < <(git ls-files '.github/scripts/*.sh' '*/tests/ci.sh')
-          shellcheck -x -P SCRIPTDIR "${scripts[@]}"
-          shellcheck --shell=sh nginx/get-nginx-org/nginx.sh
+          docker run --rm -v "$PWD:/repo:ro" -w /repo "$shellcheck_img" -x -P SCRIPTDIR "${scripts[@]}"
+          docker run --rm -v "$PWD:/repo:ro" -w /repo "$shellcheck_img" --shell=sh nginx/get-nginx-org/nginx.sh
 
       - name: Lint workflows with actionlint
         run: |
