@@ -9,6 +9,8 @@ set -euo pipefail
 
 SMOKE_CONTAINERS=()
 SMOKE_IMAGES=()
+SMOKE_NETWORKS=()
+SMOKE_TMPDIRS=()
 SMOKE_FAILED=0
 
 smoke_cleanup() {
@@ -20,9 +22,16 @@ smoke_cleanup() {
     fi
     docker rm -f "$c" >/dev/null 2>&1 || true
   done
+  [ ${#SMOKE_NETWORKS[@]} -eq 0 ] || docker network rm "${SMOKE_NETWORKS[@]}" >/dev/null 2>&1 || true
   [ ${#SMOKE_IMAGES[@]} -eq 0 ] || docker rmi -f "${SMOKE_IMAGES[@]}" >/dev/null 2>&1 || true
+  [ ${#SMOKE_TMPDIRS[@]} -eq 0 ] || rm -rf "${SMOKE_TMPDIRS[@]}" || true
 }
-trap 'SMOKE_FAILED=${SMOKE_FAILED:-$?}; smoke_cleanup' EXIT
+smoke_on_exit() {
+  local rc=$?
+  [ "$rc" = 0 ] || SMOKE_FAILED=1
+  smoke_cleanup
+}
+trap smoke_on_exit EXIT
 trap 'SMOKE_FAILED=1' ERR
 
 # build <name> <context> [docker build args...]
@@ -41,7 +50,10 @@ start() {
   shift 2
   echo "==> start $name"
   docker run -d --name "smoke-$name" -p "127.0.0.1:$ports" "$@" >/dev/null
-  SMOKE_CONTAINERS+=("smoke-$name")
+  case " ${SMOKE_CONTAINERS[*]-} " in
+    *" smoke-$name "*) ;;
+    *) SMOKE_CONTAINERS+=("smoke-$name") ;;
+  esac
 }
 
 # wait_http <url> [curl args...]: wait up to 60 seconds for any HTTP response.

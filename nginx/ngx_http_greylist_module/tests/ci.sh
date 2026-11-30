@@ -11,7 +11,7 @@ backend=$(sed -n 's/^ *image: \(hashicorp\/http-echo:.*\)$/\1/p' docker-compose.
 build greylist .
 
 docker network create smoke-greylist >/dev/null
-trap 'SMOKE_FAILED=${SMOKE_FAILED:-$?}; smoke_cleanup; docker network rm smoke-greylist >/dev/null 2>&1 || true' EXIT
+SMOKE_NETWORKS+=(smoke-greylist)
 
 echo "==> start greylist-backend"
 docker run -d --name smoke-greylist-backend --network smoke-greylist --network-alias backend \

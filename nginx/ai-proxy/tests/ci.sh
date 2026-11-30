@@ -17,8 +17,9 @@ if [ "$(grep -c . <<<"$image")" != 1 ]; then
 fi
 
 tmp=$(mktemp -d)
+SMOKE_TMPDIRS+=("$tmp")
 docker network create smoke-ai-proxy >/dev/null
-trap 'SMOKE_FAILED=${SMOKE_FAILED:-$?}; smoke_cleanup; docker network rm smoke-ai-proxy >/dev/null 2>&1 || true; rm -rf "$tmp"' EXIT
+SMOKE_NETWORKS+=(smoke-ai-proxy)
 
 # One certificate for both API hostnames. The proxy trusts only this certificate, so it can't reach
 # the real APIs.

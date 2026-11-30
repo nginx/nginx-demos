@@ -9,6 +9,25 @@ set -euo pipefail
 # shellcheck source=../../../.github/scripts/smoke-lib.sh
 source "$(git rev-parse --show-toplevel)/.github/scripts/smoke-lib.sh"
 
+echo "==> versions.env, images.txt and lab/Dockerfile are in sync"
+(
+  # shellcheck source=../lab/versions.env
+  source lab/versions.env
+  for want in "nginx-gateway-fabric:$NGF_VERSION" \
+              "nginx-gateway-fabric/nginx:$NGF_VERSION" \
+              "llm-d-router-endpoint-picker:$LLMD_ROUTER_VERSION" \
+              "llm-d-inference-sim:$INFERENCE_SIM_VERSION" \
+              "$CURL_IMAGE"; do
+    grep -qF -- "$want" setup/cluster/images.txt \
+      || { echo "FAIL: setup/cluster/images.txt is out of sync with lab/versions.env (missing $want)" >&2; exit 1; }
+  done
+  kyverno_cli=$(sed -nE 's|^FROM .*/kyverno-cli:([^@ ]+).*|\1|p' lab/Dockerfile)
+  test -n "$kyverno_cli" || { echo "FAIL: no kyverno-cli image in lab/Dockerfile" >&2; exit 1; }
+  grep -qF -- "kyverno:$kyverno_cli" setup/cluster/images.txt \
+    || { echo "FAIL: lab/Dockerfile kyverno-cli ($kyverno_cli) doesn't match setup/cluster/images.txt" >&2; exit 1; }
+)
+echo "ok: versions.env, images.txt and lab/Dockerfile are in sync"
+
 # shellcheck disable=SC2207  # one word per build arg, as lab/toolbox builds them
 build_args=($(sed -nE 's/^([A-Z_]+_(IMAGE|VERSION))=([^ #]+).*/--build-arg \1=\3/p' lab/versions.env))
 build inference-governance-lab lab "${build_args[@]}"

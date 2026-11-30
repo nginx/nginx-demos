@@ -12,11 +12,12 @@ on:
 permissions: read-all
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   changes:
     name: Find changed demos
     runs-on: ubuntu-24.04
+    timeout-minutes: 5
     outputs:
       demos: ${{ steps.demos.outputs.demos }}
     steps:
@@ -41,16 +42,38 @@ jobs:
             demos=$all
           else
             changed=$(git diff --name-only "$BASE" HEAD)
-            demos=$(for d in $all; do grep -q "^$d/" <<<"$changed" && echo "$d"; done || true)
+            demos=$(for d in $all; do [[ $'\n'"$changed" == *$'\n'"$d/"* ]] && echo "$d"; done || true)
           fi
           echo "demos=$(jq -cnR '[inputs | select(length > 0)]' <<<"$demos")" >> "$GITHUB_OUTPUT"
           echo "Demos to test:"; echo "${demos:-(none)}"
+
+  lint:
+    name: Lint workflows and smoke scripts
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Check out the codebase
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Lint shell scripts with shellcheck
+        run: |
+          mapfile -t scripts < <(git ls-files '.github/scripts/*.sh' '*/tests/ci.sh')
+          shellcheck -x -P SCRIPTDIR "${scripts[@]}"
+          shellcheck --shell=sh nginx/get-nginx-org/nginx.sh
+
+      - name: Lint workflows with actionlint
+        run: |
+          docker run --rm -v "$PWD:/repo:ro" -w /repo \
+            rhysd/actionlint:1.7.12@sha256:b1934ee5f1c509618f2508e6eb47ee0d3520686341fec936f3b79331f9315667
 
   smoke:
     name: ${{ matrix.demo }}
     needs: changes
     if: needs.changes.outputs.demos != '[]'
     runs-on: ubuntu-24.04
+    timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
@@ -69,14 +92,17 @@ jobs:
   # One stable check name to require in branch rules, whichever demos ran.
   result:
     name: Demos smoke tests
-    if: always()
-    needs: [changes, smoke]
+    if: always() && !cancelled()
+    needs: [changes, lint, smoke]
     runs-on: ubuntu-24.04
+    timeout-minutes: 5
     steps:
-      - name: Fail if any smoke test failed
+      - name: Fail if any smoke test or lint check failed
         env:
           CHANGES: ${{ needs.changes.result }}
+          LINT: ${{ needs.lint.result }}
           SMOKE: ${{ needs.smoke.result }}
         run: |
-          echo "changes: $CHANGES, smoke: $SMOKE"
-          [ "$CHANGES" = success ] && { [ "$SMOKE" = success ] || [ "$SMOKE" = skipped ]; }
+          echo "changes: $CHANGES, lint: $LINT, smoke: $SMOKE"
+          [ "$CHANGES" = success ] && [ "$LINT" = success ] \
+            && { [ "$SMOKE" = success ] || [ "$SMOKE" = skipped ]; }

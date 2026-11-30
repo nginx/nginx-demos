@@ -13,7 +13,7 @@ build soap-source-of-truth . -f source-of-truth/Dockerfile
 build soap-echo-server . -f echo-server/Dockerfile
 
 docker network create smoke-soap >/dev/null
-trap 'SMOKE_FAILED=${SMOKE_FAILED:-$?}; smoke_cleanup; docker network rm smoke-soap >/dev/null 2>&1 || true' EXIT
+SMOKE_NETWORKS+=(smoke-soap)
 
 start soap-openldap 15389:389 --network smoke-soap --network-alias openldap -v "$PWD/ldap/ldif:/ldif:ro" "$openldap"
 start soap-ldap-connector 15390:5389 --network smoke-soap -e LDAP_SERVER=openldap:389 smoke-soap-ldap-connector
