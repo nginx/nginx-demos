@@ -12,8 +12,7 @@ services:
     networks: [lab]
   nginx:
     container_name: nginx
-    # 1.31.8: includes fixes for the 1.31.7 security advisories (1.31.6 is affected).
-    image: nginx:1.31.8-alpine-otel@sha256:80f21d4f7c7b4ada6c600d693534d227dad3b007b47ef9a12f33177e28f3c081
+    image: nginx:1.31.10-alpine-otel@sha256:3698aa4676418f0f576371ede2c2b04b18290db1c1d2e80c1af0173bfd129805
     ports: ['${DEMO_BIND:-127.0.0.1}:${GATEWAY_PORT:-8080}:8080']
     tmpfs:
       - /tmp/nginx:mode=1777
@@ -47,7 +46,7 @@ services:
     networks: [lab]
   otel-collector:
     container_name: otel-collector
-    image: otel/opentelemetry-collector-contrib:0.146.1
+    image: otel/opentelemetry-collector-contrib:0.146.1@sha256:f6e429c1052ab50f85a7afa5f7e32f25931697751622b0e1f453d10f79a1df3c
     command: ['--config=/etc/otel/config.yaml', '--config=/etc/otel/edge.yaml']
     volumes: ['./otel/collector.yaml:/etc/otel/config.yaml:ro', './otel/edge.yaml:/etc/otel/edge.yaml:ro']
     # OTLP is only needed inside the compose network; not published.
@@ -55,14 +54,14 @@ services:
     networks: [lab]
   prometheus:
     container_name: prometheus
-    image: prom/prometheus:v3.9.1
+    image: prom/prometheus:v3.9.1@sha256:1f0f50f06acaceb0f5670d2c8a658a599affe7b0d8e78b898c1035653849a702
     command: ['--config.file=/etc/prometheus/prometheus.yml']
     volumes: ['./otel/prometheus.yml:/etc/prometheus/prometheus.yml:ro']
     ports: ['${DEMO_BIND:-127.0.0.1}:${PROMETHEUS_PORT:-9090}:9090']
     networks: [lab]
   grafana:
     container_name: grafana
-    image: grafana/grafana-oss:12.3.3
+    image: grafana/grafana-oss:12.3.3@sha256:9e1e77ade304069aee3196e9a4f210830e96e80ce9a2640891eccc324b152faf
     environment:
       GF_AUTH_ANONYMOUS_ENABLED: 'true'
       GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer

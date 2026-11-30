@@ -5,8 +5,8 @@
 # If you change a version in versions.env, change it here too (`make images` checks they match).
 
 # NGINX Gateway Fabric (control plane + the NGINX data plane it provisions per Gateway)
-ghcr.io/nginx/nginx-gateway-fabric:2.8.0
-ghcr.io/nginx/nginx-gateway-fabric/nginx:2.8.0
+ghcr.io/nginx/nginx-gateway-fabric:2.9.1
+ghcr.io/nginx/nginx-gateway-fabric/nginx:2.9.1
 
 # Kyverno v1.19.2 (chart 3.9.2). reg.kyverno.io serves the same images as ghcr.io/kyverno.
 reg.kyverno.io/kyverno/kyverno:v1.19.2

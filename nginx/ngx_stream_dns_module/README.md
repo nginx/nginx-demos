@@ -173,12 +173,14 @@ Then reload: `nginx -s reload`
 ### Using the Convenience Makefile
 
 ```bash
-# Dynamic build
+# Dynamic build: ngx_stream_dns_module.so in this directory
 make NGINX_SRC=/path/to/nginx-source dynamic
 
-# Static build
+# Static build: nginx with the module compiled in, in /path/to/nginx-source/objs/nginx
 make NGINX_SRC=/path/to/nginx-source static
 ```
+
+Use the source of the NGINX version you run (see [Dynamic Module](#dynamic-module-recommended)). The Docker image builds the module with `make dynamic`.
 
 ---
 
@@ -309,14 +311,14 @@ Run unit tests locally using standard C unit test framework:
 make test
 ```
 
-Or build and run the Docker test suite:
+Or build the Docker image, which runs the unit tests and builds the module for the official `nginx` image, with [`nginx.conf`](nginx.conf) proxying DNS on port 5353 to 8.8.8.8:
 
 ```bash
 docker build -t ngx_stream_dns_module .
 docker run --rm -p 20053:5353/udp -p 20053:5353 ngx_stream_dns_module
 ```
 
-Query with `dig`:
+Each query is logged with what the module parsed, for example `UDP qname="google.com" qtype="A" rcode="NOERROR" ips="..."`. Query with `dig`:
 
 ```bash
 dig @127.0.0.1 -p 20053 -t a google.com

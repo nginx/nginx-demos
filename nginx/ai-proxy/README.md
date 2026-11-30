@@ -66,7 +66,7 @@ Before you can run this demo, you will need:
       -e OPENAI_API_KEY \
       -e ANTHROPIC_API_KEY \
       --name nginx-ai-proxy \
-      nginx:1.29.1
+      nginx:1.31.10
     ```
 
 The official NGINX image entrypoint runs `envsubst` on templates and creates an `openai-key.conf` and `anthropic-key.conf` NGINX config files under `/etc/nginx-ai-proxy/keys/` which are then `included` by the `aiproxy.conf` NGINX config file.
@@ -170,7 +170,7 @@ The official NGINX image entrypoint runs `envsubst` on templates and creates an 
     ```json
     {
       "error": {
-        "message": "The model 'claude-sonnet-4-20250514' was not found or is not accessible to the user"
+        "message": "The model 'claude-sonnet-4-20250514' was not found or is not accessible to this user"
       }
     }
     ```
@@ -196,7 +196,7 @@ The official NGINX image entrypoint runs `envsubst` on templates and creates an 
       -e OPENAI_API_KEY=bad \
       -e ANTHROPIC_API_KEY \
       --name nginx-ai-proxy \
-      nginx:1.29.1
+      nginx:1.31.10
     ```
 
 3. Send a request as `user-a` to the OpenAI model. `user-a` has configured Anthropic as a failover model:

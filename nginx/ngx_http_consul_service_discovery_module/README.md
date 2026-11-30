@@ -502,7 +502,7 @@ including `id`, the tags array, meta object, and checks array verbatim.
 ## Testing
 
 ```bash
-make test NGINX_SRC=/path/to/nginx-1.26.1
+make test NGINX_SRC=/path/to/nginx-1.31.10
 ```
 
 The smoke test (`t/smoke.sh`) verifies all eleven assertions:
