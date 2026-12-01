@@ -47,9 +47,9 @@ Three folders, each with one job. `setup/` builds the cluster's starting state (
 lab/                 the container every make target runs in
   Dockerfile         the image: every tool, plus its own Docker daemon
   toolbox            the launcher
-  versions.env       every pinned version
+  versions.env       the pinned versions (chart pins are in setup/cluster/Chart.yaml; lab base images in lab/Dockerfile)
 setup/               builds the starting state; run by make up and make reset only
-  cluster/           kind, the images, NGINX Gateway Fabric, Kyverno, Policy Reporter
+  cluster/           kind, Chart.yaml, the images, NGINX Gateway Fabric, Kyverno, Policy Reporter
   workloads/         namespaces, RBAC, models, gateway, routes
   tests/             a test that all of it passes every policy (make test runs it)
   *.sh               reset, verify, diagnose
@@ -74,9 +74,9 @@ scenarios/           the demo
 - Docker (Docker Desktop, Colima, OrbStack or Linux Docker), with about 4 CPUs and 6 GB of memory for its VM.
 - `make` and `git`.
 
-Every other tool runs in a container, the lab, built from [`lab/Dockerfile`](lab/Dockerfile) with the versions in [`lab/versions.env`](lab/versions.env). The lab runs its own Docker daemon, which holds the demo's images and the kind cluster, so Docker only ever shows one container, `inference-governance-lab`. It needs to run privileged.
+Every other tool runs in a container, the lab, built from [`lab/Dockerfile`](lab/Dockerfile) with the versions in [`lab/versions.env`](lab/versions.env) and [`setup/cluster/Chart.yaml`](setup/cluster/Chart.yaml). The lab runs its own Docker daemon, which holds the demo's images and the kind cluster, so Docker only ever shows one container, `inference-governance-lab`. It needs to run privileged.
 
-The cluster never pulls images itself: `make up` pulls every image in [`setup/cluster/images.txt`](setup/cluster/images.txt) in the lab and loads it into the kind nodes, and every manifest uses `imagePullPolicy: Never`. Once the images are pulled, the demo runs without a network.
+The cluster never pulls images itself: `make up` pulls every image in [`setup/cluster/images.txt`](setup/cluster/images.txt) plus the chart images resolved from [`setup/cluster/Chart.yaml`](setup/cluster/Chart.yaml) in the lab and loads them into the kind nodes, and every manifest uses `imagePullPolicy: Never`. Once the images are pulled, the demo runs without a network.
 
 ## Quick start
 
@@ -121,7 +121,7 @@ The recordings are the talk as presented, so they show the names and layout of t
 
 ## Versions
 
-Pinned in [`lab/versions.env`](lab/versions.env): NGINX Gateway Fabric 2.8.0, Gateway API v1.6.3, Inference Extension v1.6.2, llm-d-router v0.11.0 (endpoint picker), llm-d-inference-sim v1.0.0, Kyverno v1.19.2, Policy Reporter chart 3.11.2, and kind v0.33.0 (Kubernetes v1.37.0). The lab's tools (kubectl, helm, yq, the Kyverno CLI) are pinned there too.
+Pinned in [`lab/versions.env`](lab/versions.env): NGINX Gateway Fabric 2.9.1, Gateway API v1.7.0, Inference Extension v1.6.2, llm-d-router v0.11.0 (endpoint picker), llm-d-inference-sim v1.0.0, kind v0.33.0 (Kubernetes v1.37.0), and Helm v4.3.1. Kyverno (chart 3.9.2 / v1.19.2) and Policy Reporter (chart 3.11.2) are pinned in [`setup/cluster/Chart.yaml`](setup/cluster/Chart.yaml), which also sets the lab's Kyverno CLI (the kyverno chart's appVersion, installed after checking its Sigstore signature from Kyverno's release workflow) and the chart images it preloads. The lab's kubectl, yq and Docker-in-Docker images, and the cosign that checks the signature, are pinned by digest in [`lab/Dockerfile`](lab/Dockerfile).
 
 ## Using the policies elsewhere
 

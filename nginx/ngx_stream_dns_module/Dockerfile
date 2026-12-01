@@ -1,74 +1,50 @@
-FROM ubuntu:24.04
+# Builds ngx_stream_dns_module as a dynamic module for the official nginx image and runs it with a
+# stream server on port 5353 (UDP and TCP) that parses DNS and proxies it to 8.8.8.8.
+#
+# Both stages use the same nginx image, and the builder compiles the module against the source of
+# the nginx version in it (--with-compat modules only load into the same version), so the image's
+# tag is the only version to change.
 
-ENV DEBIAN_FRONTEND=noninteractive
-ENV NGINX_VERSION=1.31.2
+# ── Stage 1: builder ──────────────────────────────────────────────────────────
+FROM nginx:1.31.10@sha256:a786635fd3c7b9a57ea089ab1c0713e510f3b548b65fe699ce3d59e4a926b37e AS builder
 
-# Install build dependencies
-RUN apt-get update && apt-get install -y \
-    build-essential \
-    libpcre3-dev \
-    zlib1g-dev \
-    libssl-dev \
-    wget \
-    curl \
-    python3 \
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        build-essential \
+        libpcre2-dev    \
+        libssl-dev      \
+        zlib1g-dev      \
     && rm -rf /var/lib/apt/lists/*
 
-WORKDIR /usr/src
+WORKDIR /build
 
-# Download and unpack NGINX source
-RUN wget http://nginx.org/download/nginx-${NGINX_VERSION}.tar.gz && \
-    tar -xzf nginx-${NGINX_VERSION}.tar.gz
+RUN curl -fsSL "https://nginx.org/download/nginx-${NGINX_VERSION}.tar.gz" | tar -xz
 
-# Copy module source
-COPY . /usr/src/ngx_stream_dns_module
+COPY config Makefile ./ngx_stream_dns_module/
+COPY src/  ./ngx_stream_dns_module/src/
+COPY test/ ./ngx_stream_dns_module/test/
 
-# 1. Build and run pure C unit tests
-WORKDIR /usr/src/ngx_stream_dns_module
-RUN gcc -O2 -Wall -Wextra -Werror -I./src \
-    src/ngx_dns_parser.c test/test_dns_parser.c \
-    -o test_dns_parser && \
-    ./test_dns_parser
+WORKDIR /build/ngx_stream_dns_module
 
-# 2. Compile NGINX with Stream module enabled and dynamic DNS module
-WORKDIR /usr/src/nginx-${NGINX_VERSION}
-RUN ./configure \
-    --prefix=/etc/nginx \
-    --sbin-path=/usr/sbin/nginx \
-    --modules-path=/usr/lib/nginx/modules \
-    --conf-path=/etc/nginx/nginx.conf \
-    --error-log-path=/var/log/nginx/error.log \
-    --pid-path=/var/run/nginx.pid \
-    --with-stream \
-    --with-stream_ssl_module \
-    --add-dynamic-module=/usr/src/ngx_stream_dns_module
+# The parser's C unit tests (the build fails if they do), then the module, with the Makefile's
+# targets the README documents.
+RUN make test
+RUN make -j"$(nproc)" NGINX_SRC="/build/nginx-${NGINX_VERSION}" dynamic
 
-RUN make && make install
+# ── Integration test (tests/ci.sh builds it with --target test) ────────────────
+# Runs a local DNS responder and sends queries through NGINX over UDP and TCP; run it on the
+# runtime container's network, with tests/nginx.conf.
+FROM python:3.12-slim@sha256:e55523f127124e5edc03ba201e3dbbc85172a2ec40d8651ac752364b23dfd733 AS test
+COPY test/test_nginx.py /test_nginx.py
+ENTRYPOINT ["python3", "/test_nginx.py"]
+CMD ["127.0.0.1", "5353", "15300"]
 
-# Configure NGINX Stream block for integration testing
-RUN echo " \
-load_module /usr/lib/nginx/modules/ngx_stream_dns_module.so; \
- \
-events { \
-    worker_connections 1024; \
-} \
- \
-stream { \
-    log_format dns_log escape=none '$remote_addr [$time_local] $protocol ' \
-                      'qname="$dns_request_name" qtype="$dns_request_type" ' \
-                      'rcode="$dns_response_rcode_str" ips="$dns_response_ips"'; \
- \
-    server { \
-        listen 5353 udp; \
-        listen 5353; \
- \
-        dns_parse on; \
-        proxy_responses 1; \
-        proxy_pass 8.8.8.8:53; \
-    } \
-}" > /etc/nginx/nginx.conf
+# ── Stage 2: runtime ──────────────────────────────────────────────────────────
+FROM nginx:1.31.10@sha256:a786635fd3c7b9a57ea089ab1c0713e510f3b548b65fe699ce3d59e4a926b37e
+
+COPY --from=builder /build/ngx_stream_dns_module/ngx_stream_dns_module.so \
+                    /usr/lib/nginx/modules/ngx_stream_dns_module.so
+
+COPY nginx.conf /etc/nginx/nginx.conf
 
 EXPOSE 5353/udp 5353/tcp
-
-#CMD ["sh", "-c", "nginx && python3 /usr/src/ngx_stream_dns_module/test/test_nginx.py 127.0.0.1 5353"]
 CMD ["nginx", "-g", "daemon off;"]

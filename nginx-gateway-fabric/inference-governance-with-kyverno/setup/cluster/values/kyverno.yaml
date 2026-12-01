@@ -22,16 +22,15 @@ cleanupController:
   replicas: 1
   image:
     pullPolicy: Never
-# Hooks: keep the pre-delete webhook cleanup (pinned tag, preloaded), drop the CRD migration job
-# (fresh install, nothing to migrate). The test pods only run on `helm test`.
+# Hooks: keep the pre-delete webhook cleanup (tag pinned to the chart's appVersion by
+# setup/cluster/install.sh so it matches the preloaded image), drop the CRD migration job (fresh
+# install, nothing to migrate). The test pods only run on `helm test`.
 webhooksCleanup:
   image:
-    tag: v1.19.2
     pullPolicy: Never
 crds:
   migration:
     enabled: false
 test:
   image:
-    tag: v1.19.2
     pullPolicy: Never

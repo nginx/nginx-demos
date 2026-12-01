@@ -1,7 +1,7 @@
-FROM nginx:1.26-alpine AS build
+FROM nginx:1.31.10-alpine@sha256:7fc0fb4af7bf006aeb31aea88069976060f8f0a0a86b667126742cc17f4e31ae AS build
 
 RUN apk add --no-cache \
-        gcc musl-dev make pcre-dev openssl-dev zlib-dev linux-headers
+        gcc musl-dev make pcre2-dev openssl-dev zlib-dev linux-headers
 
 # Download NGINX source matching the installed binary
 RUN NGINX_VER=$(nginx -v 2>&1 | grep -oE '[0-9]+\.[0-9]+\.[0-9]+') && \
@@ -21,7 +21,7 @@ RUN NGINX_VER=$(nginx -v 2>&1 | grep -oE '[0-9]+\.[0-9]+\.[0-9]+') && \
     cp objs/ngx_http_consul_service_discovery_module.so /etc/nginx/modules/
 
 # ── Final image ──────────────────────────────────────────────────────────
-FROM nginx:1.26-alpine
+FROM nginx:1.31.10-alpine@sha256:7fc0fb4af7bf006aeb31aea88069976060f8f0a0a86b667126742cc17f4e31ae
 
 COPY --from=build /etc/nginx/modules/ngx_http_consul_service_discovery_module.so \
                   /etc/nginx/modules/

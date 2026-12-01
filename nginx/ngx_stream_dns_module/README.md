@@ -77,7 +77,7 @@ The module operates in the **preread phase** for incoming requests and hooks int
 load_module modules/ngx_stream_dns_module.so;
 
 stream {
-    log_format dns_log escape=none '$remote_addr [$time_local] $protocol '
+    log_format dns_log escape=json '$remote_addr [$time_local] $protocol '
                       'qname="$dns_request_name" qtype="$dns_request_type" class="$dns_request_class" id="$dns_request_id" '
                       'rcode="$dns_response_rcode_str" answers="$dns_response_ancount" ips="$dns_response_ips" json="$dns_response_answers_json"';
 
@@ -173,12 +173,14 @@ Then reload: `nginx -s reload`
 ### Using the Convenience Makefile
 
 ```bash
-# Dynamic build
+# Dynamic build: ngx_stream_dns_module.so in this directory
 make NGINX_SRC=/path/to/nginx-source dynamic
 
-# Static build
+# Static build: nginx with the module compiled in, in /path/to/nginx-source/objs/nginx
 make NGINX_SRC=/path/to/nginx-source static
 ```
+
+Use the source of the NGINX version you run (see [Dynamic Module](#dynamic-module-recommended)). The Docker image builds the module with `make dynamic`.
 
 ---
 
@@ -247,7 +249,7 @@ dns_parse_max_size 8192;
 load_module modules/ngx_stream_dns_module.so;
 
 stream {
-    log_format dns_log escape=none '$remote_addr [$time_local] $protocol '
+    log_format dns_log escape=json '$remote_addr [$time_local] $protocol '
                       'qname="$dns_request_name" qtype="$dns_request_type" class="$dns_request_class" id="$dns_request_id" '
                       'rcode="$dns_response_rcode_str" answers="$dns_response_ancount" ips="$dns_response_ips" json="$dns_response_answers_json"';
 
@@ -309,14 +311,14 @@ Run unit tests locally using standard C unit test framework:
 make test
 ```
 
-Or build and run the Docker test suite:
+Or build the Docker image, which runs the unit tests and builds the module for the official `nginx` image, with [`nginx.conf`](nginx.conf) proxying DNS on port 5353 to 8.8.8.8:
 
 ```bash
 docker build -t ngx_stream_dns_module .
 docker run --rm -p 20053:5353/udp -p 20053:5353 ngx_stream_dns_module
 ```
 
-Query with `dig`:
+Each query is logged with what the module parsed, for example `UDP qname="google.com" qtype="A" rcode="NOERROR" ips="..."`. Query with `dig`:
 
 ```bash
 dig @127.0.0.1 -p 20053 -t a google.com
@@ -327,6 +329,7 @@ dig @127.0.0.1 -p 20053 -t a google.com +tcp
 
 ## Security Considerations
 
+- **Log Escaping**: `$dns_request_name` and the response names come from the network and can contain any byte, including quotes and newlines. Keep the log format's escaping on (`escape=default` or `escape=json`, as in the examples); with `escape=none`, a client can forge log fields or whole log lines.
 - **Buffer Limits**: Set `dns_parse_max_size` appropriately (default `4096`) to prevent memory exhaustion from oversized UDP datagrams.
 - **UDP Session Finalization**: Always set `proxy_responses 1;` when proxying UDP DNS to finalize sessions immediately after receiving 1 response and write access logs without delay.
 

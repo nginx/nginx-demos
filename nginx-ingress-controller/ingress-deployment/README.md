@@ -69,7 +69,7 @@
 1. Open a terminal or command prompt.
 2. Run the following command to apply the NGINX Kubernetes CRDs:
     ```bash
-    kubectl apply -f https://raw.githubusercontent.com/nginx/kubernetes-ingress/v4.0.1/deploy/crds.yaml
+    kubectl apply -f https://raw.githubusercontent.com/nginx/kubernetes-ingress/v5.8.1/deploy/crds.yaml
     ```
 
 ### Install NGINX Ingress Controller
@@ -77,7 +77,7 @@
 1. Open a terminal or command prompt.
 2. Run the following command to install the NGINX Ingress Controller using Helm:
     ```bash
-    helm install nginx-ingress nginx-stable/nginx-ingress --namespace default
+    helm install nginx-ingress nginx-stable/nginx-ingress --version 2.9.1 --namespace default
     ```
 
 ### Deploy NGINX Application

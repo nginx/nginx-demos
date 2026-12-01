@@ -1,0 +1,5 @@
+cryptography==50.0.2
+uvicorn==0.54.0
+fastapi==0.162.5
+typing_extensions==4.16.0
+ldap3==2.9.1

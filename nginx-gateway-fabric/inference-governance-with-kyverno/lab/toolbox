@@ -9,9 +9,10 @@
 #                                the next command starts it again, cluster and images intact
 #   lab/toolbox --remove         delete the lab, its images and its cluster (`make clean`)
 #
-# The lab is (re)created when versions.env or the Dockerfile changes, which also discards the
-# cluster and pulled images inside it. The repo is mounted at the same path as on the host. Ports
-# 8080 (gateway) and 8082 (Policy Reporter) are published on the host's localhost.
+# The lab is (re)created when versions.env, setup/cluster/Chart.yaml, or the Dockerfile changes,
+# which also discards the cluster and pulled images inside it. The repo is mounted at the same path
+# as on the host. Ports 8080 (gateway) and 8082 (Policy Reporter) are published on the host's
+# localhost.
 #
 # Plain POSIX sh on purpose: this is the one script that runs on the host (macOS ships bash 3.2).
 set -eu
@@ -37,13 +38,14 @@ cd "$ROOT"
 mkdir -p .cache
 
 # Image tag = hash of everything that goes into it, so a version bump rebuilds and nothing else does.
-hash=$(cat lab/versions.env lab/Dockerfile | shasum -a 256 | cut -c1-12)
+hash=$(cat lab/versions.env setup/cluster/Chart.yaml lab/Dockerfile | shasum -a 256 | cut -c1-12)
 image="$CLUSTER_NAME-toolbox:$hash"
 if ! docker image inspect "$image" >/dev/null 2>&1; then
-  echo "building $image (first run, or versions.env / the Dockerfile changed)" >&2
+  echo "building $image (first run, or versions.env / Chart.yaml / the Dockerfile changed)" >&2
   build_args=$(sed -nE 's/^([A-Z_]+_(IMAGE|VERSION))=([^ #]+).*/--build-arg \1=\3/p' lab/versions.env)
+  # The Dockerfile reads the chart pins from setup/cluster/Chart.yaml itself (the `chart` context).
   # shellcheck disable=SC2086  # build_args is a list of words on purpose
-  docker build -q -t "$image" $build_args lab >/dev/null
+  docker build -q -t "$image" $build_args --build-context chart=setup/cluster lab >/dev/null
 fi
 
 # Start the lab, replacing one built from an older image.
