@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Runs recover.sh daily at 06:30, or after wake if the Mac slept through it.
+     Install: replace DEMO_DIR with this folder's absolute path, then
+       cp com.nemoclaw.ngf-recover.plist ~/Library/LaunchAgents/
+       launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.nemoclaw.ngf-recover.plist
+     It needs NEMOCLAW_BIN, which launchd doesn't inherit: set it below. -->
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>com.nemoclaw.ngf-recover</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/bin/bash</string>
+    <string>DEMO_DIR/recover.sh</string>
+  </array>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>NEMOCLAW_BIN</key>
+    <string>/path/to/NemoClaw/dist/darwin_arm64/bin</string>
+  </dict>
+  <key>StartCalendarInterval</key>
+  <dict>
+    <key>Hour</key>
+    <integer>6</integer>
+    <key>Minute</key>
+    <integer>30</integer>
+  </dict>
+  <key>StandardOutPath</key>
+  <string>DEMO_DIR/build/recover.log</string>
+  <key>StandardErrorPath</key>
+  <string>DEMO_DIR/build/recover.log</string>
+</dict>
+</plist>

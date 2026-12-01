@@ -1,0 +1,365 @@
+# NGINX Gateway Fabric Gateways.
+#
+#   edge          http://127.0.0.1:8089/  -> recap site (NodePort 30089, mapped by kind)
+#   agent-egress  in-cluster only: everything the agent sandbox may call.
+#       :80   POST /v1/chat/completions, GET /v1/models -> Ollama on the Mac
+#             PUT  /inbox/<name>.tar.gz                 -> recap-site upload
+#       :8000 /v1/*                                     -> InferencePool "summarizer"
+#
+# NGF runs each Gateway's NGINX pods in this namespace.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: gateways
+---
+# --- edge -------------------------------------------------------------------
+apiVersion: gateway.nginx.org/v1alpha2
+kind: NginxProxy
+metadata:
+  name: edge
+  namespace: gateways
+spec:
+  ipFamily: ipv4
+  kubernetes:
+    service:
+      type: NodePort
+      externalTrafficPolicy: Cluster
+      nodePorts:
+        - port: 30089
+          listenerPort: 80
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: Gateway
+metadata:
+  name: edge
+  namespace: gateways
+spec:
+  gatewayClassName: nginx
+  infrastructure:
+    parametersRef:
+      group: gateway.nginx.org
+      kind: NginxProxy
+      name: edge
+  listeners:
+    - name: http
+      port: 80
+      protocol: HTTP
+      allowedRoutes:
+        namespaces:
+          from: Same
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: recap-site
+  namespace: gateways
+spec:
+  parentRefs:
+    - name: edge
+      sectionName: http
+  rules:
+    - matches:
+        - method: GET
+          path: { type: PathPrefix, value: / }
+        - method: HEAD
+          path: { type: PathPrefix, value: / }
+      backendRefs:
+        - name: recap-site
+          namespace: recap
+          port: 80
+---
+# --- agent-egress -----------------------------------------------------------
+apiVersion: gateway.nginx.org/v1alpha2
+kind: NginxProxy
+metadata:
+  name: agent-egress
+  namespace: gateways
+spec:
+  ipFamily: ipv4
+  # ExternalName backends (Ollama) are resolved by NGINX at request time.
+  # IPv4 only: host.docker.internal's IPv6 address is unroutable here.
+  dnsResolver:
+    addresses:
+      - type: Hostname
+        value: kube-dns.kube-system.svc.cluster.local
+    disableIPv6: true
+    cacheTTL: 30s
+  logging:
+    accessLog:
+      escape: json
+      # $request_uri, not $uri: NGF's route matching redirects each request to an
+      # internal location, and $uri would log that name instead of the client's path.
+      format: '{"time":"$time_iso8601","client":"$remote_addr","method":"$request_method","uri":"$request_uri","status":$status,"req_bytes":$request_length,"resp_bytes":$bytes_sent,"upstream":"$upstream_addr","upstream_s":"$upstream_response_time","request_s":$request_time}'
+  kubernetes:
+    service:
+      type: ClusterIP
+    deployment:
+      pod:
+        volumes:
+          # NGINX map files that up.sh builds from secrets/*-key.
+          - name: agent-keys
+            secret:
+              secretName: agent-keys
+              defaultMode: 0444
+      container:
+        volumeMounts:
+          - name: agent-keys
+            mountPath: /etc/nginx/agent-keys
+            readOnly: true
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: Gateway
+metadata:
+  name: agent-egress
+  namespace: gateways
+spec:
+  gatewayClassName: nginx
+  infrastructure:
+    parametersRef:
+      group: gateway.nginx.org
+      kind: NginxProxy
+      name: agent-egress
+  listeners:
+    - name: models
+      port: 80
+      protocol: HTTP
+      allowedRoutes:
+        namespaces:
+          from: Same
+    - name: pool
+      port: 8000
+      protocol: HTTP
+      allowedRoutes:
+        namespaces:
+          from: Same
+---
+# Ollama on the Mac, as Docker Desktop names it.
+apiVersion: v1
+kind: Service
+metadata:
+  name: ollama
+  namespace: gateways
+spec:
+  type: ExternalName
+  externalName: host.docker.internal
+  ports:
+    - name: http
+      port: 11434
+      targetPort: 11434
+---
+# Model calls: key check (OpenShell injects "Authorization: Bearer <key>") and a
+# GPU concurrency cap of 2 calls in flight, with OpenAI-style JSON errors.
+apiVersion: gateway.nginx.org/v1alpha1
+kind: SnippetsFilter
+metadata:
+  name: model-guard
+  namespace: gateways
+spec:
+  snippets:
+    - context: http
+      value: |
+        map $http_authorization $model_key_ok {
+          default 0;
+          include /etc/nginx/agent-keys/model-key.map;
+        }
+        limit_conn_zone $server_port zone=model_inflight:1m;
+    - context: http.server.location
+      value: |
+        if ($model_key_ok = 0) { return 401 '{"error":{"type":"invalid_request_error","code":"invalid_api_key","message":"missing or invalid model key"}}\n'; }
+        limit_conn model_inflight 2;
+        limit_conn_status 429;
+        limit_conn_log_level warn;
+        default_type application/json;
+---
+# Uploads: a separate key the agent's tools send as X-Upload-Key.
+apiVersion: gateway.nginx.org/v1alpha1
+kind: SnippetsFilter
+metadata:
+  name: upload-guard
+  namespace: gateways
+spec:
+  snippets:
+    - context: http
+      value: |
+        map $http_x_upload_key $upload_key_ok {
+          default 0;
+          include /etc/nginx/agent-keys/upload-key.map;
+        }
+    - context: http.server.location
+      value: |
+        if ($upload_key_ok = 0) { return 401 "missing or invalid upload key\n"; }
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: models
+  namespace: gateways
+spec:
+  parentRefs:
+    - name: agent-egress
+      sectionName: models
+  rules:
+    - matches:
+        - method: POST
+          path: { type: Exact, value: /v1/chat/completions }
+        - method: GET
+          path: { type: Exact, value: /v1/models }
+      filters:
+        - type: ExtensionRef
+          extensionRef:
+            group: gateway.nginx.org
+            kind: SnippetsFilter
+            name: model-guard
+      backendRefs:
+        - name: ollama
+          port: 11434
+---
+# Uploads get their own route so policies don't spill between them and the
+# model calls: streaming settings stay on models, the body limit on uploads.
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: uploads
+  namespace: gateways
+spec:
+  parentRefs:
+    - name: agent-egress
+      sectionName: models
+  rules:
+    - matches:
+        # recap-site's NGINX enforces the exact name: /inbox/<name>.tar.gz
+        - method: PUT
+          path: { type: PathPrefix, value: /inbox/ }
+      filters:
+        - type: ExtensionRef
+          extensionRef:
+            group: gateway.nginx.org
+            kind: SnippetsFilter
+            name: upload-guard
+      backendRefs:
+        - name: recap-site
+          namespace: recap
+          port: 8081
+---
+# A client_max_body_size in the upload-guard snippet would never apply: NGF puts
+# it in the internal location, and NGINX checks the body size in the outer one.
+apiVersion: gateway.nginx.org/v1alpha1
+kind: ClientSettingsPolicy
+metadata:
+  name: uploads-body
+  namespace: gateways
+spec:
+  targetRef:
+    group: gateway.networking.k8s.io
+    kind: HTTPRoute
+    name: uploads
+  body:
+    maxSize: 20m
+---
+# Streamed completions pass straight through; long generations get time.
+apiVersion: gateway.nginx.org/v1alpha1
+kind: ProxySettingsPolicy
+metadata:
+  name: models-streaming
+  namespace: gateways
+spec:
+  targetRefs:
+    - group: gateway.networking.k8s.io
+      kind: HTTPRoute
+      name: models
+  buffering:
+    disable: true
+  timeout:
+    read: 600s
+    send: 600s
+---
+apiVersion: gateway.networking.k8s.io/v1beta1
+kind: ReferenceGrant
+metadata:
+  name: gateways-to-recap-site
+  namespace: recap
+spec:
+  from:
+    - group: gateway.networking.k8s.io
+      kind: HTTPRoute
+      namespace: gateways
+  to:
+    - group: ""
+      kind: Service
+      name: recap-site
+---
+# --- summarizer InferencePool on agent-egress :8000 ---------------------------
+# NGF asks the llm-d router (summarizer-epp) which vLLM pod gets each request.
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: summarizer
+  namespace: gateways
+spec:
+  parentRefs:
+    - name: agent-egress
+      sectionName: pool
+  rules:
+    - matches:
+        - method: POST
+          path: { type: Exact, value: /v1/chat/completions }
+        - method: GET
+          path: { type: Exact, value: /v1/models }
+      filters:
+        - type: ExtensionRef
+          extensionRef:
+            group: gateway.nginx.org
+            kind: SnippetsFilter
+            name: pool-guard
+      backendRefs:
+        - group: inference.networking.k8s.io
+          kind: InferencePool
+          name: summarizer
+          namespace: summarizer
+---
+# Same model key as the Ollama route; no concurrency cap here, the router
+# spreads load across replicas and vLLM batches.
+apiVersion: gateway.nginx.org/v1alpha1
+kind: SnippetsFilter
+metadata:
+  name: pool-guard
+  namespace: gateways
+spec:
+  snippets:
+    - context: http.server.location
+      value: |
+        if ($model_key_ok = 0) { return 401 '{"error":{"type":"invalid_request_error","code":"invalid_api_key","message":"missing or invalid model key"}}\n'; }
+        default_type application/json;
+---
+apiVersion: gateway.networking.k8s.io/v1beta1
+kind: ReferenceGrant
+metadata:
+  name: gateways-to-summarizer-pool
+  namespace: summarizer
+spec:
+  from:
+    - group: gateway.networking.k8s.io
+      kind: HTTPRoute
+      namespace: gateways
+  to:
+    - group: inference.networking.k8s.io
+      kind: InferencePool
+      name: summarizer
+---
+# NGF verifies the router's certificate (cert-manager, local CA).
+apiVersion: gateway.networking.k8s.io/v1
+kind: BackendTLSPolicy
+metadata:
+  name: summarizer-epp-tls
+  namespace: summarizer
+spec:
+  targetRefs:
+    - group: ""
+      kind: Service
+      name: summarizer-epp
+  validation:
+    caCertificateRefs:
+      - group: ""
+        kind: Secret
+        name: epp-ca
+    hostname: summarizer-epp.summarizer.svc

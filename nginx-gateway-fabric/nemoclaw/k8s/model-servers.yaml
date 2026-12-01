@@ -1,0 +1,155 @@
+# Summarizer pool: vLLM on CPU serving Qwen3-0.6B, two replicas.
+# NGF's InferencePool asks the llm-d router (endpoint picker) which pod gets
+# each request, based on the queue and KV-cache metrics vLLM publishes.
+#
+# Measured on this Mac (M5 Pro, Docker Desktop): ~6.3 GiB per replica, ~4.4 s
+# for a one-sentence summary, ~6 s for 4 concurrent ones (vLLM batches them).
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: summarizer
+---
+# The model is downloaded once and shared read-only by every replica.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: hf-cache
+  namespace: summarizer
+spec:
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests:
+      storage: 4Gi
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: fetch-model
+  namespace: summarizer
+spec:
+  backoffLimit: 3
+  template:
+    spec:
+      restartPolicy: OnFailure
+      containers:
+        - name: fetch
+          image: localhost:5002/vllm/vllm-openai-cpu:v0.34.0
+          command: ["hf", "download", "Qwen/Qwen3-0.6B"]
+          env:
+            - { name: HF_HUB_DISABLE_TELEMETRY, value: "1" }
+          volumeMounts:
+            - { name: hf-cache, mountPath: /root/.cache/huggingface }
+      volumes:
+        - name: hf-cache
+          persistentVolumeClaim: { claimName: hf-cache }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: summarizer
+  namespace: summarizer
+spec:
+  replicas: 2
+  # Replace one pod at a time, never three at once: Docker's memory has no room
+  # for a third ~6 GiB replica during a rollout.
+  strategy:
+    rollingUpdate: { maxSurge: 0, maxUnavailable: 1 }
+  selector:
+    matchLabels:
+      app: summarizer
+  template:
+    metadata:
+      labels:
+        app: summarizer
+        llm-d.ai/engine-type: vllm
+    spec:
+      initContainers:
+        # On a fresh cluster the replicas start before fetch-model finishes.
+        - name: wait-for-model
+          image: alpine:3
+          command: ["sh", "-c", "until ls /hf/hub/models--Qwen--Qwen3-0.6B/snapshots/*/model.safetensors >/dev/null 2>&1; do sleep 5; done"]
+          volumeMounts:
+            - { name: hf-cache, mountPath: /hf, readOnly: true }
+      containers:
+        - name: vllm
+          image: localhost:5002/vllm/vllm-openai-cpu:v0.34.0
+          args:
+            - Qwen/Qwen3-0.6B
+            - --served-model-name=summarizer
+            - --port=8000
+            - --max-model-len=4096
+            - --max-num-seqs=8
+            - --dtype=bfloat16
+          env:
+            - { name: VLLM_CPU_KVCACHE_SPACE, value: "1" }
+            - { name: HF_HUB_OFFLINE, value: "1" }
+            - { name: HF_HUB_DISABLE_TELEMETRY, value: "1" }
+            - { name: VLLM_NO_USAGE_STATS, value: "1" }
+          ports:
+            - { name: http, containerPort: 8000 }
+          startupProbe:
+            httpGet: { path: /health, port: http }
+            periodSeconds: 5
+            failureThreshold: 120
+          readinessProbe:
+            httpGet: { path: /health, port: http }
+            periodSeconds: 5
+          # The working set is ~5.0 GiB (anon); page cache fills the rest up to the
+          # limit, so usage always reads near it. 7Gi leaves the working set room.
+          resources:
+            requests: { cpu: "2", memory: 5Gi }
+            limits: { cpu: "3", memory: 7Gi }
+          volumeMounts:
+            - { name: hf-cache, mountPath: /root/.cache/huggingface, readOnly: true }
+            - { name: shm, mountPath: /dev/shm }
+      volumes:
+        - name: hf-cache
+          persistentVolumeClaim: { claimName: hf-cache, readOnly: true }
+        # vLLM's CPU engine needs more than the default 64 MiB of /dev/shm.
+        - name: shm
+          emptyDir: { medium: Memory, sizeLimit: 1Gi }
+---
+# llm-d router certificate, issued by a local CA (NGF's documented setup).
+apiVersion: cert-manager.io/v1
+kind: ClusterIssuer
+metadata:
+  name: selfsigned-cluster-issuer
+spec:
+  selfSigned: {}
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: local-ca
+  namespace: cert-manager
+spec:
+  isCA: true
+  commonName: LocalCA
+  secretName: local-ca-secret
+  issuerRef:
+    name: selfsigned-cluster-issuer
+    kind: ClusterIssuer
+    group: cert-manager.io
+---
+apiVersion: cert-manager.io/v1
+kind: ClusterIssuer
+metadata:
+  name: local-ca-issuer
+spec:
+  ca:
+    secretName: local-ca-secret
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: epp-cert
+  namespace: summarizer
+spec:
+  secretName: epp-ca
+  issuerRef:
+    name: local-ca-issuer
+    kind: ClusterIssuer
+  dnsNames:
+    - summarizer-epp.summarizer.svc
+    - summarizer-epp.summarizer.svc.cluster.local
+    - summarizer-epp

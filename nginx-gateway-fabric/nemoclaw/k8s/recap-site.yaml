@@ -1,0 +1,333 @@
+# recap-site: NGINX Open Source serving the site the agent publishes, and a deployer.
+#
+# The agent uploads its build as one gzipped tarball:
+#   PUT http://recap-site.recap.svc/inbox/<name>.tar.gz   (through NGF agent-egress)
+# NGINX's WebDAV module writes it to a temp file and renames it into the inbox,
+# so the deployer never sees a partial upload. The deployer validates and
+# publishes it as a new release and swaps `current` in one rename. NGINX serves
+# `current` read-only; NGF's edge Gateway publishes it on 127.0.0.1:8089.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: recap
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: recap-data
+  namespace: recap
+spec:
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests:
+      storage: 1Gi
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: recap-nginx
+  namespace: recap
+data:
+  # Full config, so NGINX runs unprivileged (uid 101) on a read-only root:
+  # no `user` directive, pid and temp paths under /tmp.
+  nginx.conf: |
+    worker_processes 1;
+    pid /tmp/nginx.pid;
+    error_log /dev/stderr warn;
+    events { worker_connections 256; }
+    http {
+      include /etc/nginx/mime.types;
+      default_type application/octet-stream;
+      access_log /dev/stdout;
+      sendfile on;
+      server_tokens off;
+      client_body_temp_path /tmp/client_temp;
+      proxy_temp_path /tmp/proxy_temp;
+      fastcgi_temp_path /tmp/fastcgi_temp;
+      uwsgi_temp_path /tmp/uwsgi_temp;
+      scgi_temp_path /tmp/scgi_temp;
+      include /etc/nginx/recap/default.conf;
+    }
+  default.conf: |
+    # Served site: agent-generated HTML, so a strict CSP and no scripts.
+    server {
+      listen 8080;
+      server_name _;
+
+      root /data/site/current;
+      index index.html;
+
+      location / {
+        try_files $uri $uri/ =404;
+        include /etc/nginx/recap/security-headers.inc;
+        add_header Cache-Control "no-cache" always;
+      }
+
+      location = /build.txt {
+        default_type text/plain;
+        include /etc/nginx/recap/security-headers.inc;
+        add_header Cache-Control "no-store" always;
+      }
+
+      location = /healthz {
+        default_type text/plain;
+        return 200 "ok\n";
+      }
+    }
+
+    # Upload endpoint. Reached only through NGF's agent-egress Gateway, which
+    # checks the key; a NetworkPolicy keeps everything else off this port.
+    server {
+      listen 8081;
+      server_name _;
+
+      client_max_body_size 20m;
+      # Same volume as the inbox, so the finished upload is renamed, not copied.
+      client_body_temp_path /data/upload-tmp;
+
+      location ~ ^/inbox/[A-Za-z0-9._-]+\.tar\.gz$ {
+        limit_except PUT { deny all; }
+        root /data;
+        dav_methods PUT;
+        create_full_put_path off;
+        dav_access user:rw;
+      }
+
+      location / {
+        return 404;
+      }
+    }
+  security-headers.inc: |
+    add_header Content-Security-Policy "default-src 'none'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'" always;
+    add_header X-Content-Type-Options nosniff always;
+    add_header Referrer-Policy no-referrer always;
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: recap-deployer
+  namespace: recap
+data:
+  deploy.sh: |
+    #!/bin/sh
+    # nginx-pages-style deployer: publish each uploaded build atomically.
+    #
+    # Uploads arrive complete in $INBOX as <name>.tar.gz (NGINX renames them in).
+    # Each is listed first and rejected unless every entry is a plain file or
+    # directory under a relative path, then extracted to a scratch directory,
+    # validated, copied into releases/<timestamp>/, and `current` is swapped in
+    # one rename. The last $KEEP_RELEASES releases are kept for rollback.
+    set -eu
+
+    DATA="${DATA:-/data}"
+    INBOX="$DATA/inbox"
+    SITE_ROOT="$DATA/site"
+    KEEP_RELEASES="${KEEP_RELEASES:-7}"
+    MAX_FILES="${MAX_FILES:-200}"
+    MAX_KB="${MAX_KB:-20480}"
+    POLL_SECONDS="${POLL_SECONDS:-5}"
+
+    log() { echo "$(date -u +%Y-%m-%dT%H:%M:%SZ) $*"; }
+
+    reject() {
+      log "rejected $2: $1"
+      printf '%s %s: %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$2" "$1" >> "$SITE_ROOT/rejected.log"
+    }
+
+    # Every entry must be a regular file (-) or directory (d), with a relative
+    # path that never climbs out of the extraction directory.
+    check_listing() {
+      tar -tvzf "$1" > /tmp/listing || return 1
+      if awk '{print substr($1,1,1)}' /tmp/listing | grep -qv '^[-d]$'; then
+        echo "only regular files and directories are allowed"; return 1
+      fi
+      tar -tzf "$1" > /tmp/names || return 1
+      if grep -qE '^/|(^|/)\.\.(/|$)' /tmp/names; then
+        echo "absolute or parent-relative paths are not allowed"; return 1
+      fi
+    }
+
+    validate() {
+      dir="$1"
+      [ -f "$dir/index.html" ] || { echo "missing index.html"; return 1; }
+      if [ -n "$(find "$dir" ! -type f ! -type d | head -1)" ]; then echo "special files are not allowed"; return 1; fi
+      files=$(find "$dir" -type f | wc -l)
+      [ "$files" -le "$MAX_FILES" ] || { echo "too many files ($files > $MAX_FILES)"; return 1; }
+      kb=$(du -sk "$dir" | cut -f1)
+      [ "$kb" -le "$MAX_KB" ] || { echo "build too large (${kb}KB > ${MAX_KB}KB)"; return 1; }
+    }
+
+    content_hash() {
+      (cd "$1" && find . -type f ! -name build.txt -exec sha256sum {} + | sort -k2 | sha256sum | cut -c1-16)
+    }
+
+    # Shell variables are global: helpers use their own names (pub_*), so they
+    # never overwrite the main loop's $upload.
+    publish() {
+      pub_src="$1"; pub_name="$2"
+      hash=$(content_hash "$pub_src")
+      live="$(sed -n 's/^content_hash: //p' "$SITE_ROOT/current/build.txt" 2>/dev/null || true)"
+      if [ "$hash" = "$live" ]; then
+        log "$pub_name matches the live release (hash $hash), nothing to publish"
+        return
+      fi
+      release="$(date -u +%Y%m%dT%H%M%SZ)"
+      dir="$SITE_ROOT/releases/$release"
+      mkdir -p "$SITE_ROOT/releases"
+      cp -R "$pub_src" "$dir"
+      printf 'release: %s\ndeployed: %s\nupload: %s\nfiles: %s\nsize_kb: %s\ncontent_hash: %s\n' \
+        "$release" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$pub_name" "$(find "$dir" -type f | wc -l)" "$(du -sk "$dir" | cut -f1)" "$hash" \
+        > "$dir/build.txt"
+      chmod -R a+rX "$dir"
+      ln -sfn "releases/$release" "$SITE_ROOT/current.tmp"
+      mv -T "$SITE_ROOT/current.tmp" "$SITE_ROOT/current"
+      log "published release $release from $pub_name (hash $hash)"
+      ls -1d "$SITE_ROOT"/releases/*/ 2>/dev/null | sort | head -n "-$KEEP_RELEASES" | while read -r old; do
+        [ "$(readlink -f "$old")" = "$(readlink -f "$SITE_ROOT/current")" ] || rm -rf "$old"
+      done
+    }
+
+    mkdir -p "$INBOX" "$SITE_ROOT/releases" "$DATA/upload-tmp"
+    # The NGINX worker (uid 101) writes uploads; the deployer runs as the same uid.
+    log "watching $INBOX for *.tar.gz (every ${POLL_SECONDS}s)"
+    while true; do
+      for upload in "$INBOX"/*.tar.gz; do
+        [ -f "$upload" ] || continue
+        name="$(basename "$upload")"
+        work="$(mktemp -d /tmp/build.XXXXXX)"
+        if reason=$(check_listing "$upload"); then
+          if tar -xzf "$upload" -C "$work" --no-same-owner --no-same-permissions 2>/tmp/tar.err; then
+            # Accept either the site at the archive root or inside one top folder.
+            src="$work"
+            if [ ! -f "$work/index.html" ] && [ "$(ls -1 "$work" | wc -l)" -eq 1 ] && [ -d "$work/$(ls -1 "$work")" ]; then
+              src="$work/$(ls -1 "$work")"
+            fi
+            if reason=$(validate "$src"); then publish "$src" "$name"; else reject "$reason" "$name"; fi
+          else
+            reject "extract failed: $(head -c 200 /tmp/tar.err)" "$name"
+          fi
+        else
+          reject "$reason" "$name"
+        fi
+        rm -f "$upload"
+        rm -rf "$work"
+      done
+      sleep "$POLL_SECONDS"
+    done
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: recap-site
+  namespace: recap
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: recap-site
+  template:
+    metadata:
+      labels:
+        app: recap-site
+    spec:
+      securityContext:
+        runAsUser: 101
+        runAsGroup: 101
+        fsGroup: 101
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      initContainers:
+        - name: layout
+          image: alpine:3
+          command: ["sh", "-c", "mkdir -p /data/inbox /data/upload-tmp /data/site/releases"]
+          volumeMounts:
+            - { name: data, mountPath: /data }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: [ALL] }
+      containers:
+        - name: nginx
+          image: nginx:mainline-alpine
+          command: ["nginx", "-c", "/etc/nginx/recap/nginx.conf", "-g", "daemon off;"]
+          ports:
+            - { name: site, containerPort: 8080 }
+            - { name: upload, containerPort: 8081 }
+          volumeMounts:
+            - { name: data, mountPath: /data }
+            - { name: nginx-conf, mountPath: /etc/nginx/recap, readOnly: true }
+            - { name: tmp, mountPath: /tmp }
+          readinessProbe:
+            httpGet: { path: /healthz, port: site }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: [ALL] }
+        - name: deployer
+          image: alpine:3
+          command: ["sh", "/deployer/deploy.sh"]
+          volumeMounts:
+            - { name: data, mountPath: /data }
+            - { name: deployer, mountPath: /deployer, readOnly: true }
+            - { name: tmp-deployer, mountPath: /tmp }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: [ALL] }
+      volumes:
+        - name: data
+          persistentVolumeClaim: { claimName: recap-data }
+        - name: nginx-conf
+          configMap: { name: recap-nginx }
+        - name: deployer
+          configMap: { name: recap-deployer }
+        - { name: tmp, emptyDir: {} }
+        - { name: tmp-deployer, emptyDir: {} }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: recap-site
+  namespace: recap
+spec:
+  selector:
+    app: recap-site
+  ports:
+    - { name: site, port: 80, targetPort: site }
+    - { name: upload, port: 8081, targetPort: upload }
+---
+# Only NGF's data planes reach the site: the edge Gateway serves port 8080 and
+# the agent-egress Gateway forwards uploads to 8081. NGF runs each Gateway's
+# NGINX pods in the Gateway's namespace (both live in "gateways").
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: recap-site-ingress
+  namespace: recap
+spec:
+  podSelector:
+    matchLabels:
+      app: recap-site
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: gateways
+          podSelector:
+            matchLabels:
+              gateway.networking.k8s.io/gateway-name: edge
+      ports:
+        - { port: 8080 }
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: gateways
+          podSelector:
+            matchLabels:
+              gateway.networking.k8s.io/gateway-name: agent-egress
+      ports:
+        - { port: 8081 }

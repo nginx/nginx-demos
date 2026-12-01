@@ -1,0 +1,10 @@
+# NGINX Gateway Fabric 2.9.0 with NGINX Open Source: snippets on, for the key check and
+# the GPU cap, and the Gateway API Inference Extension, for the InferencePool.
+nginxGateway:
+  gwAPIInferenceExtension:
+    enable: true
+  snippets:
+    enable: true
+nginx:
+  service:
+    type: ClusterIP

@@ -1,0 +1,17 @@
+# llm-d router (endpoint picker) for the summarizer InferencePool, per NGF's
+# Gateway API Inference Extension guide, sized down for this one-node cluster.
+router:
+  modelServers:
+    matchLabels:
+      app: summarizer
+  epp:
+    resources:
+      requests: { cpu: 100m, memory: 512Mi }
+      limits: { memory: 2Gi }
+    volumes:
+      - name: tls
+        secret: { secretName: epp-ca }
+    volumeMounts:
+      - { name: tls, mountPath: /etc/tls, readOnly: true }
+    flags:
+      cert-path: /etc/tls
