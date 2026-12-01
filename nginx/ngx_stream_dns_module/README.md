@@ -77,7 +77,7 @@ The module operates in the **preread phase** for incoming requests and hooks int
 load_module modules/ngx_stream_dns_module.so;
 
 stream {
-    log_format dns_log escape=none '$remote_addr [$time_local] $protocol '
+    log_format dns_log escape=json '$remote_addr [$time_local] $protocol '
                       'qname="$dns_request_name" qtype="$dns_request_type" class="$dns_request_class" id="$dns_request_id" '
                       'rcode="$dns_response_rcode_str" answers="$dns_response_ancount" ips="$dns_response_ips" json="$dns_response_answers_json"';
 
@@ -249,7 +249,7 @@ dns_parse_max_size 8192;
 load_module modules/ngx_stream_dns_module.so;
 
 stream {
-    log_format dns_log escape=none '$remote_addr [$time_local] $protocol '
+    log_format dns_log escape=json '$remote_addr [$time_local] $protocol '
                       'qname="$dns_request_name" qtype="$dns_request_type" class="$dns_request_class" id="$dns_request_id" '
                       'rcode="$dns_response_rcode_str" answers="$dns_response_ancount" ips="$dns_response_ips" json="$dns_response_answers_json"';
 
@@ -329,6 +329,7 @@ dig @127.0.0.1 -p 20053 -t a google.com +tcp
 
 ## Security Considerations
 
+- **Log Escaping**: `$dns_request_name` and the response names come from the network and can contain any byte, including quotes and newlines. Keep the log format's escaping on (`escape=default` or `escape=json`, as in the examples); with `escape=none`, a client can forge log fields or whole log lines.
 - **Buffer Limits**: Set `dns_parse_max_size` appropriately (default `4096`) to prevent memory exhaustion from oversized UDP datagrams.
 - **UDP Session Finalization**: Always set `proxy_responses 1;` when proxying UDP DNS to finalize sessions immediately after receiving 1 response and write access logs without delay.
 

@@ -31,11 +31,12 @@ RUN make test
 RUN make -j"$(nproc)" NGINX_SRC="/build/nginx-${NGINX_VERSION}" dynamic
 
 # ── Integration test (tests/ci.sh builds it with --target test) ────────────────
-# Sends DNS queries over UDP and TCP; run it on the runtime container's network.
+# Runs a local DNS responder and sends queries through NGINX over UDP and TCP; run it on the
+# runtime container's network, with tests/nginx.conf.
 FROM python:3.12-slim@sha256:e55523f127124e5edc03ba201e3dbbc85172a2ec40d8651ac752364b23dfd733 AS test
 COPY test/test_nginx.py /test_nginx.py
 ENTRYPOINT ["python3", "/test_nginx.py"]
-CMD ["127.0.0.1", "5353"]
+CMD ["127.0.0.1", "5353", "15300"]
 
 # ── Stage 2: runtime ──────────────────────────────────────────────────────────
 FROM nginx:1.31.10@sha256:a786635fd3c7b9a57ea089ab1c0713e510f3b548b65fe699ce3d59e4a926b37e

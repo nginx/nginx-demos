@@ -1,64 +1,110 @@
 #!/usr/bin/env python3
-"""
-Integration test suite for ngx_stream_dns_module.
-Sends raw DNS packets via UDP and TCP sockets to NGINX Stream server and verifies socket communication.
-"""
+"""Integration test for ngx_stream_dns_module, run by tests/ci.sh against tests/nginx.conf.
 
-import sys
+Runs a local DNS responder on UDP and TCP that answers every A query with 192.0.2.1 (TEST-NET-1),
+then sends an A query for example.com through NGINX over each transport and checks the reply:
+transaction ID, NOERROR, and the answer's address. Nothing leaves the container's network, so the
+result doesn't depend on a public resolver.
+"""
 import socket
-import time
+import socketserver
+import struct
+import sys
+import threading
 
-QUERY_EXAMPLE_A = bytes([
-    0x12, 0x34,               # ID
-    0x01, 0x00,               # Flags: RD=1
-    0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-    # QNAME: example.com
-    0x07, 0x65, 0x78, 0x61, 0x6d, 0x70, 0x6c, 0x65,
-    0x03, 0x63, 0x6f, 0x6d, 0x00,
-    0x00, 0x01, 0x00, 0x01    # QTYPE=A, QCLASS=IN
-])
+ANSWER_IP = bytes([192, 0, 2, 1])
 
-def test_udp_dns_query(host="127.0.0.1", port=5353):
-    print(f"Sending UDP DNS Query to {host}:{port}...")
-    sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-    sock.settimeout(2.0)
-    try:
-        sock.sendto(QUERY_EXAMPLE_A, (host, port))
-        print("✓ UDP DNS packet sent successfully!")
-        return True
-    except Exception as e:
-        print(f"✗ UDP Test failed: {e}")
+
+def build_query(txid: int, name: str) -> bytes:
+    qname = b"".join(bytes([len(label)]) + label.encode() for label in name.split(".")) + b"\0"
+    return struct.pack("!HHHHHH", txid, 0x0100, 1, 0, 0, 0) + qname + struct.pack("!HH", 1, 1)
+
+
+def build_answer(query: bytes) -> bytes:
+    """An A answer for the query's question: header, the question, one RR via a name pointer."""
+    txid = query[:2]
+    question = query[12:]  # this test's queries carry only the question
+    header = txid + struct.pack("!HHHHH", 0x8180, 1, 1, 0, 0)
+    rr = struct.pack("!HHHIH", 0xC00C, 1, 1, 60, 4) + ANSWER_IP
+    return header + question + rr
+
+
+class UDPResponder(socketserver.BaseRequestHandler):
+    def handle(self):
+        data, sock = self.request
+        sock.sendto(build_answer(data), self.client_address)
+
+
+class TCPResponder(socketserver.BaseRequestHandler):
+    def handle(self):
+        length = struct.unpack("!H", recv_exact(self.request, 2))[0]
+        reply = build_answer(recv_exact(self.request, length))
+        self.request.sendall(struct.pack("!H", len(reply)) + reply)
+
+
+def recv_exact(sock, n: int) -> bytes:
+    buf = b""
+    while len(buf) < n:
+        chunk = sock.recv(n - len(buf))
+        if not chunk:
+            raise ConnectionError("connection closed early")
+        buf += chunk
+    return buf
+
+
+def check_reply(transport: str, reply: bytes, txid: int) -> bool:
+    if len(reply) < 12:
+        print(f"FAIL: {transport}: short reply {reply!r}", file=sys.stderr)
         return False
-    finally:
-        sock.close()
-
-def test_tcp_dns_query(host="127.0.0.1", port=5353):
-    print(f"Sending TCP DNS Query to {host}:{port}...")
-    # Add 2-byte TCP length header
-    tcp_payload = len(QUERY_EXAMPLE_A).to_bytes(2, byteorder='big') + QUERY_EXAMPLE_A
-    sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-    sock.settimeout(2.0)
-    try:
-        sock.connect((host, port))
-        sock.sendall(tcp_payload)
-        print("✓ TCP DNS packet sent successfully!")
-        return True
-    except Exception as e:
-        print(f"✗ TCP Test failed: {e}")
+    rid, flags, _, ancount = struct.unpack("!HHHH", reply[:8])
+    if rid != txid or flags & 0x8000 == 0 or flags & 0x000F != 0 or ancount != 1:
+        print(f"FAIL: {transport}: unexpected reply header {reply[:12].hex()}", file=sys.stderr)
         return False
-    finally:
-        sock.close()
+    if not reply.endswith(ANSWER_IP):
+        print(f"FAIL: {transport}: answer isn't 192.0.2.1: {reply.hex()}", file=sys.stderr)
+        return False
+    print(f"ok: {transport} query proxied and answered")
+    return True
+
+
+def main() -> int:
+    host = sys.argv[1] if len(sys.argv) > 1 else "127.0.0.1"
+    nginx_port = int(sys.argv[2]) if len(sys.argv) > 2 else 5353
+    upstream_port = int(sys.argv[3]) if len(sys.argv) > 3 else 15300
+
+    socketserver.UDPServer.allow_reuse_address = True
+    socketserver.TCPServer.allow_reuse_address = True
+    servers = [
+        socketserver.UDPServer((host, upstream_port), UDPResponder),
+        socketserver.TCPServer((host, upstream_port), TCPResponder),
+    ]
+    for server in servers:
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+
+    ok = True
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+            sock.settimeout(3.0)
+            sock.sendto(build_query(0x1234, "example.com"), (host, nginx_port))
+            ok &= check_reply("UDP", sock.recvfrom(4096)[0], 0x1234)
+    except OSError as exc:
+        print(f"FAIL: UDP: no reply from NGINX: {exc}", file=sys.stderr)
+        ok = False
+
+    try:
+        with socket.create_connection((host, nginx_port), timeout=3.0) as sock:
+            query = build_query(0x5678, "example.com")
+            sock.sendall(struct.pack("!H", len(query)) + query)
+            length = struct.unpack("!H", recv_exact(sock, 2))[0]
+            ok &= check_reply("TCP", recv_exact(sock, length), 0x5678)
+    except OSError as exc:
+        print(f"FAIL: TCP: no reply from NGINX: {exc}", file=sys.stderr)
+        ok = False
+
+    for server in servers:
+        server.shutdown()
+    return 0 if ok else 1
+
 
 if __name__ == "__main__":
-    host = sys.argv[1] if len(sys.argv) > 1 else "127.0.0.1"
-    port = int(sys.argv[2]) if len(sys.argv) > 2 else 5353
-
-    u_ok = test_udp_dns_query(host, port)
-    t_ok = test_tcp_dns_query(host, port)
-
-    if u_ok and t_ok:
-        print("\n=== ALL STREAM DNS MODULE INTEGRATION TESTS PASSED ===")
-        sys.exit(0)
-    else:
-        print("\n=== STREAM DNS MODULE INTEGRATION TESTS FAILED ===")
-        sys.exit(1)
+    sys.exit(main())
