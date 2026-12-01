@@ -37,49 +37,15 @@ cd "$ROOT"
 
 mkdir -p .cache
 
-chart_version() {
-  awk -v dep="$1" '
-    /^[[:space:]]*#/ { next }
-    /^dependencies:/ { in_deps = 1; next }
-    in_deps && /^[^[:space:]]/ { in_deps = 0 }
-    in_deps && /^[[:space:]]*-[[:space:]]+/ {
-      if (name == dep && ver != "") { print ver; found = 1; exit }
-      name = ""; ver = ""
-    }
-    in_deps {
-      line = $0
-      sub(/^[[:space:]]*-?[[:space:]]*/, "", line)
-      sub(/[[:space:]]*#.*$/, "", line)
-      sub(/[[:space:]]+$/, "", line)
-      if (line ~ /^name:[[:space:]]*/) {
-        sub(/^name:[[:space:]]*/, "", line)
-        gsub(/^["'\'']|["'\'']$/, "", line)
-        name = line
-      } else if (line ~ /^version:[[:space:]]*/) {
-        sub(/^version:[[:space:]]*/, "", line)
-        gsub(/^["'\'']|["'\'']$/, "", line)
-        ver = line
-      }
-    }
-    END { if (!found && name == dep && ver != "") print ver }
-  ' setup/cluster/Chart.yaml
-}
-
 # Image tag = hash of everything that goes into it, so a version bump rebuilds and nothing else does.
 hash=$(cat lab/versions.env setup/cluster/Chart.yaml lab/Dockerfile | shasum -a 256 | cut -c1-12)
 image="$CLUSTER_NAME-toolbox:$hash"
 if ! docker image inspect "$image" >/dev/null 2>&1; then
   echo "building $image (first run, or versions.env / Chart.yaml / the Dockerfile changed)" >&2
-  kyverno_chart_version=$(chart_version kyverno)
-  policy_reporter_chart_version=$(chart_version policy-reporter)
-  [ -n "$kyverno_chart_version" ] || { echo "setup/cluster/Chart.yaml: missing kyverno version" >&2; exit 1; }
-  [ -n "$policy_reporter_chart_version" ] || { echo "setup/cluster/Chart.yaml: missing policy-reporter version" >&2; exit 1; }
   build_args=$(sed -nE 's/^([A-Z_]+_(IMAGE|VERSION))=([^ #]+).*/--build-arg \1=\3/p' lab/versions.env)
+  # The Dockerfile reads the chart pins from setup/cluster/Chart.yaml itself (the `chart` context).
   # shellcheck disable=SC2086  # build_args is a list of words on purpose
-  docker build -q -t "$image" $build_args \
-    --build-arg "KYVERNO_CHART_VERSION=$kyverno_chart_version" \
-    --build-arg "POLICY_REPORTER_CHART_VERSION=$policy_reporter_chart_version" \
-    lab >/dev/null
+  docker build -q -t "$image" $build_args --build-context chart=setup/cluster lab >/dev/null
 fi
 
 # Start the lab, replacing one built from an older image.

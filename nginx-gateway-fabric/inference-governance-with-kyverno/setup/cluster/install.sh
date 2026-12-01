@@ -5,20 +5,10 @@ set -euo pipefail
 cd "$(dirname "$0")/../.."
 # shellcheck source=../../lab/versions.env
 source lab/versions.env
+# Chart versions and repositories from setup/cluster/Chart.yaml, and the Kyverno version (the
+# kyverno chart's appVersion), as lab/Dockerfile resolved them when it preloaded the chart images.
 # shellcheck disable=SC1091  # generated in lab/Dockerfile from setup/cluster/Chart.yaml
 source /etc/chart-versions.env
-
-chart_field() {
-  local val
-  val=$(yq ".dependencies[] | select(.name == \"$1\") | .$2" setup/cluster/Chart.yaml)
-  [ -n "$val" ] && [ "$val" != "null" ] || { echo "setup/cluster/Chart.yaml: missing $1.$2" >&2; exit 1; }
-  printf '%s\n' "$val"
-}
-
-KYVERNO_CHART_VERSION=$(chart_field kyverno version)
-KYVERNO_CHART_REPO=$(chart_field kyverno repository)
-POLICY_REPORTER_CHART_VERSION=$(chart_field policy-reporter version)
-POLICY_REPORTER_CHART_REPO=$(chart_field policy-reporter repository)
 
 step() { printf '\n\033[1;34m==> %s\033[0m\n' "$*"; }
 

@@ -121,7 +121,7 @@ The recordings are the talk as presented, so they show the names and layout of t
 
 ## Versions
 
-Pinned in [`lab/versions.env`](lab/versions.env): NGINX Gateway Fabric 2.9.1, Gateway API v1.7.0, Inference Extension v1.6.2, llm-d-router v0.11.0 (endpoint picker), llm-d-inference-sim v1.0.0, kind v0.33.0 (Kubernetes v1.37.0), and Helm v4.3.1. Kyverno (chart 3.9.2 / v1.19.2) and Policy Reporter (chart 3.11.2) are pinned in [`setup/cluster/Chart.yaml`](setup/cluster/Chart.yaml), which also drives the Kyverno CLI and preloaded chart images in the lab. The lab's kubectl, yq and Docker-in-Docker images are pinned by digest in [`lab/Dockerfile`](lab/Dockerfile).
+Pinned in [`lab/versions.env`](lab/versions.env): NGINX Gateway Fabric 2.9.1, Gateway API v1.7.0, Inference Extension v1.6.2, llm-d-router v0.11.0 (endpoint picker), llm-d-inference-sim v1.0.0, kind v0.33.0 (Kubernetes v1.37.0), and Helm v4.3.1. Kyverno (chart 3.9.2 / v1.19.2) and Policy Reporter (chart 3.11.2) are pinned in [`setup/cluster/Chart.yaml`](setup/cluster/Chart.yaml), which also sets the lab's Kyverno CLI (the kyverno chart's appVersion, installed after checking its Sigstore signature from Kyverno's release workflow) and the chart images it preloads. The lab's kubectl, yq and Docker-in-Docker images, and the cosign that checks the signature, are pinned by digest in [`lab/Dockerfile`](lab/Dockerfile).
 
 ## Using the policies elsewhere
 
