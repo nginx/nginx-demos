@@ -26,8 +26,10 @@ trap cleanup EXIT
 lines() { local _l; eval "$1=()"; while IFS= read -r _l; do eval "$1+=(\"\$_l\")"; done; }
 
 # probe <namespace>: run the shell script on stdin in a curl pod; the keys are in /k.
+# PROBE_LABELS=k=v gives the pod a label, to stand in for one Gateway's NGINX pods.
 probe() {
   $K -n "$1" run "probe-$RANDOM" --rm -i --restart=Never --quiet --image=curlimages/curl:8.19.0 \
+    ${PROBE_LABELS:+--labels="$PROBE_LABELS"} \
     --overrides='{"spec":{"volumes":[{"name":"k","secret":{"secretName":"probe-keys","optional":true}}],
       "containers":[{"name":"p","image":"curlimages/curl:8.19.0","stdin":true,"stdinOnce":true,
       "command":["sh","-s"],"volumeMounts":[{"name":"k","mountPath":"/k","readOnly":true}]}]}}' --command -- sh -s
@@ -92,13 +94,32 @@ done
 expect "the edge Gateway serves the new upload" "$name" "$live"
 
 echo; echo "== recap-site takes traffic only from the Gateways (NetworkPolicy)"
-lines r < <(probe recap <<'SH'
-for p in 8080 8081; do curl -s -o /dev/null -m 5 -w '%{http_code}' http://recap-site.recap.svc:$p/ || true; echo; done
+# recap-site's Service: the site on port 80 (container port 8080), uploads on 8081. Each port
+# is probed from a pod the policy blocks, and from one with the label of the Gateway it allows,
+# so a wrong port or a broken policy fails here rather than passing as a blocked connection.
+site=http://recap-site.recap.svc:80/healthz
+upload=http://recap-site.recap.svc:8081/inbox/probe.tar.gz
+blocked() { curl -s -o /dev/null -m 5 -w '%{http_code}' "$1" || true; }
+lines r < <(probe gateways <<SH
+$(declare -f blocked)
+blocked $site; echo; blocked $upload; echo
 exit 0
 SH
 )
-expect "site port from another pod" 000 "${r[0]-}"
-expect "upload port from another pod" 000 "${r[1]-}"
+expect "site port from a pod that isn't a Gateway" 000 "${r[0]-}"
+expect "upload port from a pod that isn't a Gateway" 000 "${r[1]-}"
+lines r < <(PROBE_LABELS=gateway.networking.k8s.io/gateway-name=edge probe gateways <<SH
+curl -s -o /dev/null -m 5 -w '%{http_code}' $site; echo
+exit 0
+SH
+)
+expect "site port from the edge Gateway's pods" 200 "${r[0]-}"
+lines r < <(PROBE_LABELS=gateway.networking.k8s.io/gateway-name=agent-egress probe gateways <<SH
+curl -s -o /dev/null -m 5 -w '%{http_code}' $upload; echo
+exit 0
+SH
+)
+expect "upload port from the agent-egress Gateway's pods (a GET, which limit_except refuses)" 403 "${r[0]-}"
 
 echo; echo "== The InferencePool (agent-egress :8000)"
 # shellcheck disable=SC2016  # expanded in the probe pod
