@@ -117,7 +117,7 @@ fi
 echo "== NemoClaw: the OpenShell gateway and the recap sandbox"
 # A NemoClaw deployment keeps one UID for life; make it once.
 [ -s .nemoclaw-uid ] || uuidgen | tr '[:upper:]' '[:lower:]' > .nemoclaw-uid
-common/nemoclaw.sh apply --progress plain | grep -E 'complete|Apply|rror' || true
+common/nemoclaw.sh apply --progress plain | { grep -E 'complete|Apply|rror' || true; }
 for _ in $(seq 1 60); do [ -n "$(sandbox_pod)" ] && break; sleep 5; done
 $K -n nemoclaw wait --for=condition=Ready "pod/$(sandbox_pod)" --timeout=300s
 for _ in $(seq 1 30); do common/openclaw.sh cron status >/dev/null 2>&1 && break; sleep 5; done

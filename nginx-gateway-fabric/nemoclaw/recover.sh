@@ -39,7 +39,7 @@ recap_published_today() {
 
 if ! sandbox_running; then
   echo "recap sandbox is not running; replacing it with nemoclaw apply"
-  common/nemoclaw.sh apply --progress plain | grep -E 'complete|Apply|rror' || true
+  common/nemoclaw.sh apply --progress plain | { grep -E 'complete|Apply|rror' || true; }
   for _ in $(seq 1 60); do sandbox_running && break; sleep 5; done
   sandbox_running || { echo "sandbox did not start" >&2; exit 1; }
 fi
