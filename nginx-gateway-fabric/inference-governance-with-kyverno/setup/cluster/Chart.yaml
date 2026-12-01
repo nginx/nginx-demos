@@ -1,0 +1,15 @@
+# Helm chart dependencies for the cluster platform. Renovate's built-in helmv3 manager tracks
+# these directly; lab/Dockerfile resolves the matching Kyverno CLI and chart image versions from
+# these pins at build time.
+apiVersion: v2
+name: inference-governance-platform
+description: Helm chart pins for the inference-governance-with-kyverno demo
+type: application
+version: 0.1.0
+dependencies:
+  - name: kyverno
+    version: 3.9.2
+    repository: https://kyverno.github.io/kyverno
+  - name: policy-reporter
+    version: 3.11.2
+    repository: https://kyverno.github.io/policy-reporter

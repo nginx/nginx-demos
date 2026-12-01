@@ -5,6 +5,20 @@ set -euo pipefail
 cd "$(dirname "$0")/../.."
 # shellcheck source=../../lab/versions.env
 source lab/versions.env
+# shellcheck disable=SC1091  # generated in lab/Dockerfile from setup/cluster/Chart.yaml
+source /etc/chart-versions.env
+
+chart_field() {
+  local val
+  val=$(yq ".dependencies[] | select(.name == \"$1\") | .$2" setup/cluster/Chart.yaml)
+  [ -n "$val" ] && [ "$val" != "null" ] || { echo "setup/cluster/Chart.yaml: missing $1.$2" >&2; exit 1; }
+  printf '%s\n' "$val"
+}
+
+KYVERNO_CHART_VERSION=$(chart_field kyverno version)
+KYVERNO_CHART_REPO=$(chart_field kyverno repository)
+POLICY_REPORTER_CHART_VERSION=$(chart_field policy-reporter version)
+POLICY_REPORTER_CHART_REPO=$(chart_field policy-reporter repository)
 
 step() { printf '\n\033[1;34m==> %s\033[0m\n' "$*"; }
 
@@ -32,13 +46,15 @@ helm upgrade --install ngf oci://ghcr.io/nginx/charts/nginx-gateway-fabric \
   --version "$NGF_VERSION" -n nginx-gateway --create-namespace \
   -f setup/cluster/values/ngf.yaml --wait
 
-step "Kyverno (chart $KYVERNO_CHART_VERSION)"
-helm upgrade --install kyverno kyverno --repo https://kyverno.github.io/kyverno \
+step "Kyverno $KYVERNO_VERSION (chart $KYVERNO_CHART_VERSION)"
+helm upgrade --install kyverno kyverno --repo "$KYVERNO_CHART_REPO" \
   --version "$KYVERNO_CHART_VERSION" -n kyverno --create-namespace \
-  -f setup/cluster/values/kyverno.yaml --wait
+  -f setup/cluster/values/kyverno.yaml \
+  --set "webhooksCleanup.image.tag=$KYVERNO_VERSION" \
+  --set "test.image.tag=$KYVERNO_VERSION" --wait
 
 step "Policy Reporter (chart $POLICY_REPORTER_CHART_VERSION)"
-helm upgrade --install policy-reporter policy-reporter --repo https://kyverno.github.io/policy-reporter \
+helm upgrade --install policy-reporter policy-reporter --repo "$POLICY_REPORTER_CHART_REPO" \
   --version "$POLICY_REPORTER_CHART_VERSION" -n policy-reporter --create-namespace \
   -f setup/cluster/values/policy-reporter.yaml --wait
 

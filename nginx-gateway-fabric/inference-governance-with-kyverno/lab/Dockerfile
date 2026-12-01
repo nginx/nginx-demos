@@ -4,20 +4,18 @@
 #
 # Docker-in-Docker rather than mounting the host's Docker socket: some Docker Desktop setups
 # (Enhanced Container Isolation) refuse socket mounts and host networking, but allow a privileged
-# dind. The images are pinned here by digest; kind and helm come from versions.env (passed as
-# build args by lab/toolbox).
+# dind. The base images are pinned here by digest; kind and helm come from versions.env, and
+# Kyverno / Policy Reporter come from setup/cluster/Chart.yaml (passed as build args by lab/toolbox).
 FROM registry.k8s.io/kubectl:v1.37.1@sha256:b7cab618e281b1ee7484e7b706a96e2135fbb6e072c2a573a7dab4e87d7f2385 AS kubectl
 FROM mikefarah/yq:4.54.1@sha256:4b3d9475d65571d28cbb19544d3820ec2945e4c8b2f18279394282b8dc3a592e AS yq
-# The Kyverno CLI for `make test`. Keep its version in step with the Kyverno chart in versions.env.
-FROM reg.kyverno.io/kyverno/kyverno-cli:v1.19.2@sha256:322ec5044d600930cb3af0e56dc33154a2d1d1fba58f4cadad3f47be7e78b11c AS kyverno-cli
 
 FROM docker:29.8.1-dind@sha256:3f3c01aaaebf7cce837356b688b7c059a4749f10bd7660dec7c58fc454a283f0
 ARG KIND_VERSION
 ARG HELM_VERSION
 ARG TARGETARCH
 
-# Alpine packages are current for these. kubectl, helm, yq and kind lag behind, so they come from
-# upstream below.
+# Alpine packages are current for these. kubectl, helm, yq, kind and kyverno lag behind, so they
+# come from upstream below.
 RUN apk add --no-cache asciinema bash coreutils curl diffutils gawk git grep jq make ncurses \
       python3 sed shellcheck tar yamllint
 
@@ -36,7 +34,50 @@ RUN set -eux; \
 
 COPY --from=kubectl /bin/kubectl /usr/local/bin/kubectl
 COPY --from=yq /usr/bin/yq /usr/local/bin/yq
-COPY --from=kyverno-cli /ko-app/kubectl-kyverno /usr/local/bin/kyverno
+
+# Kyverno CLI (matching the kyverno chart's appVersion, checked against the release checksums) and
+# the preloaded container images rendered from the kyverno and policy-reporter charts in
+# setup/cluster/Chart.yaml. Persisted under /etc/ so `images.sh load` and `install.sh` work offline.
+ARG KYVERNO_CHART_VERSION
+ARG POLICY_REPORTER_CHART_VERSION
+RUN set -eux; \
+    helm show chart kyverno --repo https://kyverno.github.io/kyverno \
+      --version "${KYVERNO_CHART_VERSION:?}" > /tmp/kyverno-chart.yaml; \
+    kyverno_version=$(yq '.appVersion' /tmp/kyverno-chart.yaml); \
+    test -n "$kyverno_version" && test "$kyverno_version" != "null"; \
+    case "${TARGETARCH}" in \
+      amd64) arch=x86_64 ;; \
+      arm64) arch=arm64 ;; \
+      *) echo "unsupported TARGETARCH: ${TARGETARCH}" >&2; exit 1 ;; \
+    esac; \
+    tgz="kyverno-cli_${kyverno_version}_linux_${arch}.tar.gz"; \
+    base="https://github.com/kyverno/kyverno/releases/download/${kyverno_version}"; \
+    cd /tmp; \
+    curl -fsSLO "${base}/${tgz}"; \
+    curl -fsSL "${base}/checksums.txt" > /tmp/checksums.txt; \
+    awk -v f="$tgz" '$2 == f {print $1 "  " $2}' /tmp/checksums.txt > "${tgz}.sha256"; \
+    test -s "${tgz}.sha256"; \
+    sha256sum -c "${tgz}.sha256"; \
+    tar -xzf "$tgz" -C /usr/local/bin kyverno; \
+    chmod +x /usr/local/bin/kyverno; \
+    printf 'KYVERNO_VERSION=%s\n' "$kyverno_version" > /etc/chart-versions.env; \
+    helm template kyverno kyverno --repo https://kyverno.github.io/kyverno \
+      --version "${KYVERNO_CHART_VERSION}" \
+      --set crds.install=false \
+      --set crds.migration.enabled=false \
+      --set "webhooksCleanup.image.tag=${kyverno_version}" \
+      --set "test.image.tag=${kyverno_version}" > /tmp/kyverno-rendered.yaml; \
+    helm template policy-reporter policy-reporter --repo https://kyverno.github.io/policy-reporter \
+      --version "${POLICY_REPORTER_CHART_VERSION:?}" \
+      --set ui.enabled=true \
+      --set plugin.kyverno.enabled=true > /tmp/policy-reporter-rendered.yaml; \
+    yq eval --no-doc '.. | select(tag == "!!map") | (.containers[]?, .initContainers[]?) | .image | select(. != null)' \
+      /tmp/kyverno-rendered.yaml /tmp/policy-reporter-rendered.yaml \
+      | sort -u > /etc/chart-images.txt; \
+    test -s /etc/chart-images.txt; \
+    rm -rf "/tmp/$tgz" "/tmp/${tgz}.sha256" /tmp/checksums.txt \
+      /tmp/kyverno-chart.yaml /tmp/kyverno-rendered.yaml /tmp/policy-reporter-rendered.yaml \
+      /root/.cache/helm
 
 # The clips print colors and clear the screen.
 ENV TERM=xterm-256color
