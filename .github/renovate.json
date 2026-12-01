@@ -1,0 +1,86 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": [
+    "config:best-practices"
+  ],
+  "commitMessageLowerCase": "never",
+  "labels": [
+    "dependencies"
+  ],
+  "prConcurrentLimit": 0,
+  "prHourlyLimit": 0,
+  "schedule": [
+    "* 0-7 * * 1"
+  ],
+  "separateMinorPatch": true,
+  "ignorePaths": [
+    "**/node_modules/**",
+    "**/bower_components/**",
+    "**/vendor/**"
+  ],
+  "pip-compile": {
+    "description": "Update requirements.in and regenerate the hashed requirements.txt lockfile together. pip-compile reads its command from the lockfile's header, so it matches the .txt files, and parses the .in files itself.",
+    "managerFilePatterns": [
+      "/(^|/)requirements\\.txt$/"
+    ]
+  },
+  "pip_requirements": {
+    "description": "pip-compile handles requirements.in and requirements.txt; this manager alone would bump a lockfile without its .in file",
+    "enabled": false
+  },
+  "kubernetes": {
+    "description": "Renovate matches no Kubernetes manifests by default; these are the ones with images pinned by digest",
+    "managerFilePatterns": [
+      "/^nginx-gateway-fabric/traffic-splitting/coffee-app\\.yaml$/",
+      "/^nginx-ingress-controller/ingress-deployment/nginx-deployment\\.yaml$/"
+    ]
+  },
+  "packageRules": [
+    {
+      "description": "Split each dependency's PRs by demo, so a PR only needs review from that demo's code owners",
+      "matchFileNames": [
+        "!.github/**"
+      ],
+      "additionalBranchPrefix": "{{{replace '/' '-' (replace '^([^/]+/[^/]+).*$' '$1' packageFileDir)}}}-",
+      "commitMessageSuffix": "in {{{replace '^([^/]+/[^/]+).*$' '$1' packageFileDir}}}"
+    },
+    {
+      "description": "Semver ecosystems: minor and patch updates are both non-breaking, so they share a PR. Everything else (Docker tags, Python) gets separate patch and minor PRs.",
+      "matchDatasources": [
+        "crate",
+        "github-tags",
+        "go",
+        "helm",
+        "npm",
+        "terraform-module",
+        "terraform-provider"
+      ],
+      "separateMinorPatch": false
+    },
+    {
+      "description": "Automerge patch updates, and digest updates (a new image or commit behind the same tag)",
+      "matchUpdateTypes": [
+        "patch",
+        "digest"
+      ],
+      "automerge": true
+    },
+    {
+      "description": "Automerge minor updates of semver dependencies from 1.0 on (before 1.0, a minor update can break)",
+      "matchDatasources": [
+        "crate",
+        "github-tags",
+        "go",
+        "helm",
+        "npm",
+        "terraform-module",
+        "terraform-provider"
+      ],
+      "matchUpdateTypes": [
+        "minor"
+      ],
+      "matchCurrentVersion": "!/^v?0\\./",
+      "automerge": true
+    }
+  ]
+}
