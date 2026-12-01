@@ -14,7 +14,8 @@ wait_http http://127.0.0.1:15280/
 expect "NGINX serves (Agent v2)" 200 'Welcome to nginx' http://127.0.0.1:15280/
 
 echo "==> Agent v2 version and yq edit, as start.sh does"
-docker exec -e NGINX_AGENT_LOG_LEVEL=debug smoke-image-builder-oss sh -c '
+# `sh -ec`, so a failed version check fails the test, not just the last command.
+docker exec -e NGINX_AGENT_LOG_LEVEL=debug smoke-image-builder-oss sh -ec '
   nginx-agent -v | grep -qE "v2\."
   yq --version
   yq -i ".log.level=strenv(NGINX_AGENT_LOG_LEVEL)" /etc/nginx-agent/nginx-agent.conf
@@ -28,5 +29,5 @@ wait_http http://127.0.0.1:15281/
 expect "NGINX serves (Agent v3)" 200 'Welcome to nginx' http://127.0.0.1:15281/
 
 echo "==> Agent v3 version"
-docker exec smoke-image-builder-oss-agent3 sh -c 'nginx-agent -v | grep -qE "v3\."'
+docker exec smoke-image-builder-oss-agent3 sh -ec 'nginx-agent -v | grep -qE "v3\."'
 echo "ok: Agent v3 works in the image"
