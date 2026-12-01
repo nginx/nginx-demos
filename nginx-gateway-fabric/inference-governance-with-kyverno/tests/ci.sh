@@ -72,7 +72,7 @@ lab '
   source /etc/chart-versions.env
   images=$(setup/cluster/images.sh list)
   echo "$images"
-  if grep -qF "${" <<<"$images"; then
+  if grep -qF "\${" <<<"$images"; then
     echo "FAIL: unresolved placeholder in setup/cluster/images.sh list" >&2
     exit 1
   fi
