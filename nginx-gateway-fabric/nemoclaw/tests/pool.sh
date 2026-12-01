@@ -10,7 +10,7 @@ trap '$K -n gateways delete secret probe-key --ignore-not-found >/dev/null; $K -
 probe() {
   $K -n gateways run "probe-$RANDOM" --rm -i --restart=Never --quiet --image=curlimages/curl \
     --overrides='{"spec":{"volumes":[{"name":"k","secret":{"secretName":"probe-key"}}],
-      "containers":[{"name":"p","image":"curlimages/curl","stdin":true,
+      "containers":[{"name":"p","image":"curlimages/curl","stdin":true,"stdinOnce":true,
       "command":["sh","-s"],"volumeMounts":[{"name":"k","mountPath":"/k","readOnly":true}]}]}}' --command -- sh -s
 }
 pods() { $K -n summarizer get pods -l app=summarizer -o jsonpath='{range .items[*]}{.status.podIP} {.metadata.name}{"\n"}{end}'; }

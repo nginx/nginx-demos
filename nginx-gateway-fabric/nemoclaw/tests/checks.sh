@@ -12,7 +12,7 @@ trap '$K -n gateways delete secret probe-key --ignore-not-found >/dev/null' EXIT
 probe() {
   $K -n gateways run "probe-$RANDOM" --rm -i --restart=Never --quiet --image=curlimages/curl \
     --overrides='{"spec":{"volumes":[{"name":"k","secret":{"secretName":"probe-key"}}],
-      "containers":[{"name":"p","image":"curlimages/curl","stdin":true,
+      "containers":[{"name":"p","image":"curlimages/curl","stdin":true,"stdinOnce":true,
       "command":["sh","-s"],"volumeMounts":[{"name":"k","mountPath":"/k","readOnly":true}]}]}}' --command -- sh -s
 }
 

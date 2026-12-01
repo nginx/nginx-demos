@@ -135,7 +135,9 @@ data:
     }
 
     # Every entry must be a regular file (-) or directory (d), with a relative
-    # path that never climbs out of the extraction directory.
+    # path that never climbs out of the extraction directory. The file count and
+    # the total uncompressed size come from the listing too, so an archive that
+    # would expand past the limits is rejected before anything is extracted.
     check_listing() {
       tar -tvzf "$1" > /tmp/listing || return 1
       if awk '{print substr($1,1,1)}' /tmp/listing | grep -qv '^[-d]$'; then
@@ -145,6 +147,9 @@ data:
       if grep -qE '^/|(^|/)\.\.(/|$)' /tmp/names; then
         echo "absolute or parent-relative paths are not allowed"; return 1
       fi
+      set -- $(awk '$1 ~ /^-/ {n++; b += $3} END {print n + 0, int((b + 1023) / 1024)}' /tmp/listing)
+      [ "$1" -le "$MAX_FILES" ] || { echo "too many files ($1 > $MAX_FILES)"; return 1; }
+      [ "$2" -le "$MAX_KB" ] || { echo "build too large (${2}KB > ${MAX_KB}KB)"; return 1; }
     }
 
     validate() {
@@ -163,21 +168,32 @@ data:
 
     # Shell variables are global: helpers use their own names (pub_*), so they
     # never overwrite the main loop's $upload.
+    # build.txt records the last accepted upload, whether or not its content changed:
+    # recover.sh reads its upload line to tell whether the agent published today.
+    write_build_txt() {
+      printf 'release: %s\ndeployed: %s\nupload: %s\nfiles: %s\nsize_kb: %s\ncontent_hash: %s\n' \
+        "$1" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$2" "$(find "$3" -type f ! -name build.txt | wc -l)" "$(du -sk "$3" | cut -f1)" "$4" \
+        > "$3/build.txt.tmp"
+      chmod a+r "$3/build.txt.tmp"
+      mv -f "$3/build.txt.tmp" "$3/build.txt"
+    }
+
     publish() {
       pub_src="$1"; pub_name="$2"
       hash=$(content_hash "$pub_src")
       live="$(sed -n 's/^content_hash: //p' "$SITE_ROOT/current/build.txt" 2>/dev/null || true)"
       if [ "$hash" = "$live" ]; then
-        log "$pub_name matches the live release (hash $hash), nothing to publish"
+        live_dir="$(readlink -f "$SITE_ROOT/current")"
+        write_build_txt "$(basename "$live_dir")" "$pub_name" "$live_dir" "$hash"
+        log "$pub_name matches the live release (hash $hash); recorded the upload, nothing to publish"
         return
       fi
-      release="$(date -u +%Y%m%dT%H%M%SZ)"
-      dir="$SITE_ROOT/releases/$release"
+      # One directory per release, even for two uploads in the same second.
       mkdir -p "$SITE_ROOT/releases"
-      cp -R "$pub_src" "$dir"
-      printf 'release: %s\ndeployed: %s\nupload: %s\nfiles: %s\nsize_kb: %s\ncontent_hash: %s\n' \
-        "$release" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$pub_name" "$(find "$dir" -type f | wc -l)" "$(du -sk "$dir" | cut -f1)" "$hash" \
-        > "$dir/build.txt"
+      dir="$(mktemp -d "$SITE_ROOT/releases/$(date -u +%Y%m%dT%H%M%SZ)-XXXXXX")"
+      release="$(basename "$dir")"
+      cp -R "$pub_src/." "$dir/"
+      write_build_txt "$release" "$pub_name" "$dir" "$hash"
       chmod -R a+rX "$dir"
       ln -sfn "releases/$release" "$SITE_ROOT/current.tmp"
       mv -T "$SITE_ROOT/current.tmp" "$SITE_ROOT/current"
@@ -284,8 +300,9 @@ spec:
           configMap: { name: recap-nginx }
         - name: deployer
           configMap: { name: recap-deployer }
-        - { name: tmp, emptyDir: {} }
-        - { name: tmp-deployer, emptyDir: {} }
+        - { name: tmp, emptyDir: { sizeLimit: 64Mi } }
+        # The deployer extracts each upload here; MAX_KB (20 MB) plus headroom.
+        - { name: tmp-deployer, emptyDir: { sizeLimit: 64Mi } }
 ---
 apiVersion: v1
 kind: Service

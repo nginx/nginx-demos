@@ -27,8 +27,9 @@ job_id() {
 import json,sys
 print(next((j["id"] for j in json.load(sys.stdin)["jobs"] if j.get("declarationKey")==sys.argv[1]), ""))' "$1"
 }
-# recap-site's build.txt names the last upload recap-<UTC time>.tar.gz. It changes even
-# when the deployer skips identical content, so it says whether the agent ran today.
+# recap-site's build.txt names the last accepted upload, recap-<UTC time>.tar.gz. The
+# deployer updates it even when an upload matches the live release, so it says whether
+# the agent ran today.
 recap_published_today() {
   local up
   up="$(curl -sf -m 5 "http://127.0.0.1:${SITE_PORT}/build.txt" | sed -n 's/^upload: recap-\([0-9]\{8\}T[0-9]\{6\}Z\).*/\1/p')"

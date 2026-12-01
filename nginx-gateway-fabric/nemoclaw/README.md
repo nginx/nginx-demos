@@ -50,6 +50,23 @@ Everything runs on a Mac: a local [kind](https://kind.sigs.k8s.io/) cluster, wit
 | `publish` | The daily recap by hand: fetch and summarize the feeds, the agent writes the overview, the page is rendered and uploaded, and the site shows it |
 | `pool` | How the llm-d router spreads load, losing a vLLM pod mid-run, and losing the router (NGINX fails open) |
 
+## Testing without a GPU or NemoClaw
+
+`./up.sh --mock` builds the same cluster with simulated models in place of the real ones, and no NemoClaw. [llm-d-inference-sim](https://github.com/llm-d/llm-d-inference-sim) stands in for Ollama and for the two vLLM pods: it serves the OpenAI API and publishes the vLLM metrics the llm-d router reads. Then `tests/mock.sh` checks everything NGINX does, from a short-lived pod that stands in for the sandbox's supervisor, and fails on the first check that doesn't pass:
+
+- the key check (401) and the GPU cap (two 200s and two 429s from four calls at once)
+- that Ollama's admin API has no route (404)
+- uploads: without the key (401), with a bad file name (404), and with the key, until the `edge` Gateway serves the new build
+- that recap-site's NetworkPolicy blocks every pod except the Gateways'
+- the InferencePool, with the router up and with it scaled to zero, when NGINX fails open
+
+```console
+./up.sh --mock
+tests/mock.sh
+```
+
+It needs about 4 GB of Docker's memory, and nothing on the Mac besides Docker, `kind`, `kubectl`, and `helm`. `tests/ci.sh` is the repository's CI smoke test: it runs without a cluster, parses every manifest, and tests recap-site's deployer on crafted uploads (`tests/deployer.sh`).
+
 ## The blog series
 
 The demo goes with a four-part blog series, *NVIDIA NemoClaw with NGINX Gateway Fabric*, on the NGINX community blog. Each post covers one piece of it:
@@ -70,10 +87,11 @@ k8s/
   recap-site.yaml    NGINX Open Source serving the site, and the deployer that publishes uploads
   model-servers.yaml two vLLM pods on CPU, and the router's certificate
   router-values.yaml the llm-d router's Helm values; the chart creates the InferencePool
+  mock/              simulated models for ./up.sh --mock
 deployment.yaml      the NemoClaw config: the sandbox, its network policy, and its model providers
 recap/               the recap toolkit copied into the sandbox, and the agent's instructions
 common/              the kind cluster, the shared settings, and the NemoClaw and OpenClaw helpers
-tests/               what try.sh runs
+tests/               what try.sh runs, tests/mock.sh for mock mode, and tests/ci.sh for CI
 up.sh, try.sh, down.sh
 recap-schedule.sh    the two daily cron jobs in the sandbox
 recover.sh           replaces a dead sandbox and catches up on a missed recap
