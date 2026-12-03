@@ -44,7 +44,7 @@ The cluster is a local [kind](https://kind.sigs.k8s.io/) cluster. The agent's mo
 | Test | What it shows |
 |---|---|
 | `model-call` | One model call through `agent-egress`, and the same call in the NGINX log |
-| `bypass` | The agent tries every way around NGINX it can: Ollama by name and by IP, its admin API, a vLLM pod directly, recap-site's upload port, a host the policy doesn't list. OpenShell blocks each one |
+| `bypass` | Checks that every call goes through NGINX: from the sandbox, the agent tries each route to a model or the site that skips NGINX (Ollama by name and by IP, its admin API, a vLLM pod directly, recap-site's upload port, a host the policy doesn't list), and OpenShell blocks each one |
 | `config` | One controller, two Gateways with their own NGINX, the config NGINX Gateway Fabric generated for the model route, and the JSON access log |
 | `checks` | The key check (401), the GPU cap (two 200s and two 429s from four long calls at once), the upload key, and route status |
 | `publish` | The daily recap by hand: fetch and summarize the feeds, the agent writes the overview, the page is rendered and uploaded, and the site shows it |
