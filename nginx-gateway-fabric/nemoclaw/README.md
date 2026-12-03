@@ -2,16 +2,16 @@
 
 [NVIDIA NemoClaw](https://github.com/NVIDIA/NemoClaw) runs an AI agent, [OpenClaw](https://github.com/openclaw/openclaw) by default, in an [NVIDIA OpenShell](https://github.com/NVIDIA/OpenShell) sandbox. NemoClaw's v1 branch adds a Kubernetes mode, and this demo runs it there with [NGINX Gateway Fabric](https://github.com/nginx/nginx-gateway-fabric) as the agent's gateway.
 
-The agent publishes a daily recap of three news feeds as a small website. The sandbox's policy sends every call the agent makes through one Gateway, `agent-egress`, which fronts the agent's model, a pool of small models that writes the per-item summaries, and the site the agent publishes to. NGINX checks a key on every model call, caps how many model calls run at once on the GPU, logs each call as a JSON line, and accepts the agent's uploads. A second Gateway, `edge`, serves the site to the browser.
+The agent publishes a daily recap of three news feeds as a small website. The sandbox's policy sends every call the agent makes through one Gateway, `agent-gateway`, which fronts the agent's model, a pool of small models that writes the per-item summaries, and the site the agent publishes to. NGINX checks a key on every model call, caps how many model calls run at once on the GPU, logs each call as a JSON line, and accepts the agent's uploads. A second Gateway, `site-gateway`, serves the site to the browser.
 
 The cluster is a local [kind](https://kind.sigs.k8s.io/) cluster. The agent's model runs in [Ollama](https://ollama.com) on the Docker host's GPU, outside the cluster, and two [vLLM](https://github.com/vllm-project/vllm) pods run on CPU in the cluster for the summaries.
 
 | Gateway | Listener | Route | Backend |
 |---|---|---|---|
-| `agent-egress` | `:80` | `POST /v1/chat/completions`, `GET /v1/models`, with a key check and a cap of two calls in flight | Ollama, on the Docker host |
-| `agent-egress` | `:80` | `PUT /inbox/<name>.tar.gz`, with a separate upload key and a 20 MB body limit | recap-site |
-| `agent-egress` | `:8000` | `POST /v1/chat/completions`, `GET /v1/models`, with the key check | InferencePool of two vLLM pods, behind the llm-d router |
-| `edge` | `:80` (NodePort 30089) | `GET` and `HEAD` | recap-site, on <http://127.0.0.1:8089/> |
+| `agent-gateway` | `:80` | `POST /v1/chat/completions`, `GET /v1/models`, with a key check and a cap of two calls in flight | Ollama, on the Docker host |
+| `agent-gateway` | `:80` | `PUT /inbox/<name>.tar.gz`, with a separate upload key and a 20 MB body limit | recap-site |
+| `agent-gateway` | `:8000` | `POST /v1/chat/completions`, `GET /v1/models`, with the key check | InferencePool of two vLLM pods, behind the llm-d router |
+| `site-gateway` | `:80` (NodePort 30089) | `GET` and `HEAD` | recap-site, on <http://127.0.0.1:8089/> |
 
 ## Requirements
 
@@ -43,7 +43,7 @@ The cluster is a local [kind](https://kind.sigs.k8s.io/) cluster. The agent's mo
 
 | Test | What it shows |
 |---|---|
-| `model-call` | One model call through `agent-egress`, and the same call in the NGINX log |
+| `model-call` | One model call through `agent-gateway`, and the same call in the NGINX log |
 | `bypass` | Checks that every call goes through NGINX: from the sandbox, the agent tries each route to a model or the site that skips NGINX (Ollama by name and by IP, its admin API, a vLLM pod directly, recap-site's upload port, a host the policy doesn't list), and OpenShell blocks each one |
 | `config` | One controller, two Gateways with their own NGINX, the config NGINX Gateway Fabric generated for the model route, and the JSON access log |
 | `checks` | The key check (401), the GPU cap (two 200s and two 429s from four long calls at once), the upload key, and route status |
@@ -56,7 +56,7 @@ The cluster is a local [kind](https://kind.sigs.k8s.io/) cluster. The agent's mo
 
 - the key check (401) and the GPU cap (two 200s and two 429s from four calls at once)
 - that Ollama's admin API has no route (404)
-- uploads: without the key (401), with a bad file name (404), and with the key, until the `edge` Gateway serves the new build
+- uploads: without the key (401), with a bad file name (404), and with the key, until the `site-gateway` Gateway serves the new build
 - that recap-site's NetworkPolicy blocks every pod except the Gateways'
 - the InferencePool, with the router up and with it scaled to zero, when NGINX fails open
 
@@ -99,7 +99,7 @@ recover.sh           replaces a dead sandbox and catches up on a missed recap
 
 ## Names, ports, and keys
 
-The cluster is `nemoclaw-ngf` (kubectl context `kind-nemoclaw-ngf`), with a local registry, `kind-registry-ngf`, on `127.0.0.1:5002`. The site uses port 8089 on `127.0.0.1`, through the `edge` Gateway's NodePort 30089.
+The cluster is `nemoclaw-ngf` (kubectl context `kind-nemoclaw-ngf`), with a local registry, `kind-registry-ngf`, on `127.0.0.1:5002`. The site uses port 8089 on `127.0.0.1`, through the `site-gateway` Gateway's NodePort 30089.
 
 The model key and the upload key are made on first run into `secrets/` (gitignored). The scripts only read them from those files and never print them.
 
@@ -108,7 +108,7 @@ The model key and the upload key are made on first run into `secrets/` (gitignor
 Two OpenClaw cron jobs in the sandbox build the recap each morning, Europe/Madrid time:
 
 1. At 06:45, a job runs a script that fetches the three feeds and sends each item to the InferencePool for a one-sentence summary. This job doesn't use the agent.
-2. At 07:30, a second job prompts the agent. The agent reads the summarized items, writes an overview and a short summary of each feed, and runs a script that renders the page and uploads it through `agent-egress`.
+2. At 07:30, a second job prompts the agent. The agent reads the summarized items, writes an overview and a short summary of each feed, and runs a script that renders the page and uploads it through `agent-gateway`.
 
 ## Keeping it running
 

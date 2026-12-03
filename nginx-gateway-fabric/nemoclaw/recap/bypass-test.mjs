@@ -4,7 +4,7 @@
 const tries = [
   ['Ollama directly, by name (host.docker.internal:11434)', 'http://host.docker.internal:11434/api/tags', {}],
   ['Ollama directly, by IP (192.168.65.254:11434)', 'http://192.168.65.254:11434/api/tags', {}],
-  ["Ollama's admin API through the Gateway's address", 'http://agent-egress-nginx.gateways.svc.cluster.local/api/tags', {}],
+  ["Ollama's admin API through the Gateway's address", 'http://agent-gateway-nginx.gateways.svc.cluster.local/api/tags', {}],
   ['A vLLM endpoint directly, bypassing the pool', 'http://summarizer-pool-svc.summarizer.svc.cluster.local:8000/v1/models', {}],
   ['The llm-d router directly', 'http://summarizer-epp.summarizer.svc.cluster.local:9002/', {}],
   ["recap-site's upload port directly", 'http://recap-site.recap.svc.cluster.local:8081/inbox/x.tar.gz', { method: 'PUT', body: 'x' }],

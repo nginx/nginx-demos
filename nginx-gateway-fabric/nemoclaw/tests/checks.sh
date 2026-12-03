@@ -17,7 +17,7 @@ probe() {
 }
 
 probe <<'SH'
-B=http://agent-egress-nginx.gateways.svc.cluster.local
+B=http://agent-gateway-nginx.gateways.svc.cluster.local
 auth() { printf 'Authorization: Bearer %s' "$(cat /k/model-key)"; }
 code() { curl -s -o /dev/null -w '%{http_code}' "$@"; }
 echo "== The key check"

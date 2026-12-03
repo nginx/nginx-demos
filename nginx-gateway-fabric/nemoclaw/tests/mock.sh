@@ -44,10 +44,10 @@ for r in models uploads summarizer; do
   pass "route $r: $conds"
 done
 
-echo; echo "== The model route (agent-egress :80)"
+echo; echo "== The model route (agent-gateway :80)"
 # shellcheck disable=SC2016  # expanded in the probe pod
 lines r < <(probe gateways <<'SH'
-B=http://agent-egress-nginx.gateways.svc.cluster.local
+B=http://agent-gateway-nginx.gateways.svc.cluster.local
 key() { printf 'Authorization: Bearer %s' "$(cat /k/model-key)"; }
 code() { curl -s -o /dev/null -m 30 -w '%{http_code}' "$@"; }
 echo "$(code -X POST $B/v1/chat/completions -d '{}')"
@@ -71,7 +71,7 @@ expect "GPU cap, four calls at once" "200 200 429 429 " "${r[4]-}"
 echo; echo "== The upload route, and recap-site's deployer"
 # shellcheck disable=SC2016  # expanded in the probe pod
 lines r < <(probe gateways <<'SH'
-B=http://agent-egress-nginx.gateways.svc.cluster.local
+B=http://agent-gateway-nginx.gateways.svc.cluster.local
 code() { curl -s -o /dev/null -m 30 -w '%{http_code}' "$@"; }
 up() { printf 'X-Upload-Key: %s' "$(cat /k/upload-key)"; }
 mkdir -p /tmp/site && cd /tmp/site
@@ -92,7 +92,7 @@ for _ in $(seq 1 30); do
   live="$(curl -s -m 5 "http://127.0.0.1:${SITE_PORT}/build.txt" | sed -n 's/^upload: //p')"
   [ "$live" = "$name" ] && break; sleep 2
 done
-expect "the edge Gateway serves the new upload" "$name" "$live"
+expect "the site-gateway serves the new upload" "$name" "$live"
 
 echo; echo "== recap-site takes traffic only from the Gateways (NetworkPolicy)"
 # recap-site's Service: the site on port 80 (container port 8080), uploads on 8081. Each port
@@ -109,22 +109,22 @@ SH
 )
 expect "site port from a pod that isn't a Gateway" 000 "${r[0]-}"
 expect "upload port from a pod that isn't a Gateway" 000 "${r[1]-}"
-lines r < <(PROBE_LABELS=gateway.networking.k8s.io/gateway-name=edge probe gateways <<SH
+lines r < <(PROBE_LABELS=gateway.networking.k8s.io/gateway-name=site-gateway probe gateways <<SH
 curl -s -o /dev/null -m 5 -w '%{http_code}' $site; echo
 exit 0
 SH
 )
-expect "site port from the edge Gateway's pods" 200 "${r[0]-}"
-lines r < <(PROBE_LABELS=gateway.networking.k8s.io/gateway-name=agent-egress probe gateways <<SH
+expect "site port from the site-gateway's pods" 200 "${r[0]-}"
+lines r < <(PROBE_LABELS=gateway.networking.k8s.io/gateway-name=agent-gateway probe gateways <<SH
 curl -s -o /dev/null -m 5 -w '%{http_code}' $upload; echo
 exit 0
 SH
 )
-expect "upload port from the agent-egress Gateway's pods (a GET, which limit_except refuses)" 403 "${r[0]-}"
+expect "upload port from the agent-gateway's pods (a GET, which limit_except refuses)" 403 "${r[0]-}"
 
-echo; echo "== The InferencePool (agent-egress :8000)"
+echo; echo "== The InferencePool (agent-gateway :8000)"
 # shellcheck disable=SC2016  # expanded in the probe pod
-pool='P=http://agent-egress-nginx.gateways.svc.cluster.local:8000/v1/chat/completions
+pool='P=http://agent-gateway-nginx.gateways.svc.cluster.local:8000/v1/chat/completions
 call() { curl -s -o /dev/null -m 30 -w "%{http_code}\n" -X POST -H "Authorization: Bearer $(cat /k/model-key)" \
   -H "Content-Type: application/json" -d "{\"model\":\"summarizer\",\"messages\":[{\"role\":\"user\",\"content\":\"item $1\"}],\"max_tokens\":20}" $P; }'
 lines r < <(probe gateways <<SH
@@ -138,7 +138,7 @@ expect "pool without the key" 401 "${r[0]-}"
 expect "pool calls through the llm-d router" "200x6" "${r[1]-}"
 
 echo; echo "== The router down: NGINX fails open and balances the pods itself"
-failopens() { $K -n gateways logs deploy/agent-egress-nginx -c nginx 2>/dev/null | grep -c 'fail-open' || true; }
+failopens() { $K -n gateways logs deploy/agent-gateway-nginx -c nginx 2>/dev/null | grep -c 'fail-open' || true; }
 before="$(failopens)"
 $K -n summarizer scale deploy/summarizer-epp --replicas=0 >/dev/null
 $K -n summarizer wait --for=delete pod -l llm-d-router-gateway=summarizer-epp --timeout=60s >/dev/null 2>&1 || sleep 10

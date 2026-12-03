@@ -1,7 +1,7 @@
 # NGINX Gateway Fabric Gateways.
 #
-#   edge          http://127.0.0.1:8089/  -> recap site (NodePort 30089, mapped by kind)
-#   agent-egress  in-cluster only: everything the agent sandbox may call.
+#   site-gateway   http://127.0.0.1:8089/  -> recap site (NodePort 30089, mapped by kind)
+#   agent-gateway  in-cluster only: everything the agent sandbox may call.
 #       :80   POST /v1/chat/completions, GET /v1/models -> Ollama on the Docker host
 #             PUT  /inbox/<name>.tar.gz                 -> recap-site upload
 #       :8000 /v1/*                                     -> InferencePool "summarizer"
@@ -12,11 +12,11 @@ kind: Namespace
 metadata:
   name: gateways
 ---
-# --- edge -------------------------------------------------------------------
+# --- site-gateway -----------------------------------------------------------
 apiVersion: gateway.nginx.org/v1alpha2
 kind: NginxProxy
 metadata:
-  name: edge
+  name: site-gateway
   namespace: gateways
 spec:
   ipFamily: ipv4
@@ -31,7 +31,7 @@ spec:
 apiVersion: gateway.networking.k8s.io/v1
 kind: Gateway
 metadata:
-  name: edge
+  name: site-gateway
   namespace: gateways
 spec:
   gatewayClassName: nginx
@@ -39,7 +39,7 @@ spec:
     parametersRef:
       group: gateway.nginx.org
       kind: NginxProxy
-      name: edge
+      name: site-gateway
   listeners:
     - name: http
       port: 80
@@ -55,7 +55,7 @@ metadata:
   namespace: gateways
 spec:
   parentRefs:
-    - name: edge
+    - name: site-gateway
       sectionName: http
   rules:
     - matches:
@@ -68,11 +68,11 @@ spec:
           namespace: recap
           port: 80
 ---
-# --- agent-egress -----------------------------------------------------------
+# --- agent-gateway ----------------------------------------------------------
 apiVersion: gateway.nginx.org/v1alpha2
 kind: NginxProxy
 metadata:
-  name: agent-egress
+  name: agent-gateway
   namespace: gateways
 spec:
   ipFamily: ipv4
@@ -110,7 +110,7 @@ spec:
 apiVersion: gateway.networking.k8s.io/v1
 kind: Gateway
 metadata:
-  name: agent-egress
+  name: agent-gateway
   namespace: gateways
 spec:
   gatewayClassName: nginx
@@ -118,7 +118,7 @@ spec:
     parametersRef:
       group: gateway.nginx.org
       kind: NginxProxy
-      name: agent-egress
+      name: agent-gateway
   listeners:
     - name: models
       port: 80
@@ -196,7 +196,7 @@ metadata:
   namespace: gateways
 spec:
   parentRefs:
-    - name: agent-egress
+    - name: agent-gateway
       sectionName: models
   rules:
     - matches:
@@ -223,7 +223,7 @@ metadata:
   namespace: gateways
 spec:
   parentRefs:
-    - name: agent-egress
+    - name: agent-gateway
       sectionName: models
   rules:
     - matches:
@@ -288,7 +288,7 @@ spec:
       kind: Service
       name: recap-site
 ---
-# --- summarizer InferencePool on agent-egress :8000 ---------------------------
+# --- summarizer InferencePool on agent-gateway :8000 ------------------------
 # NGF asks the llm-d router (summarizer-epp) which vLLM pod gets each request.
 apiVersion: gateway.networking.k8s.io/v1
 kind: HTTPRoute
@@ -297,7 +297,7 @@ metadata:
   namespace: gateways
 spec:
   parentRefs:
-    - name: agent-egress
+    - name: agent-gateway
       sectionName: pool
   rules:
     - matches:

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Build the demo: kind with a local registry, NGINX Gateway Fabric with its two Gateways,
 # recap-site, the summarizer InferencePool, and NemoClaw's OpenClaw sandbox, whose policy
-# sends every call it makes through the agent-egress Gateway. Safe to re-run.
+# sends every call it makes through the agent-gateway. Safe to re-run.
 #
 #   ./up.sh          the demo: Ollama on the Docker host, two vLLM pods, and NemoClaw
 #   ./up.sh --mock   simulated models (llm-d-inference-sim) in place of Ollama and vLLM, and
@@ -81,10 +81,10 @@ $K -n gateways create secret generic agent-keys \
   --from-literal=upload-key.map="\"~^${upload_key}\$\" 1;" \
   --dry-run=client -o yaml | $K apply -f - >/dev/null
 
-echo "== the Gateways: edge, and agent-egress with its routes and the pool"
+echo "== the Gateways: site-gateway, and agent-gateway with its routes and the pool"
 $K apply -f k8s/gateways.yaml
-$K -n gateways wait --for=condition=Programmed gateway/edge gateway/agent-egress --timeout=180s
-$K -n gateways rollout status deploy/edge-nginx deploy/agent-egress-nginx --timeout=180s
+$K -n gateways wait --for=condition=Programmed gateway/site-gateway gateway/agent-gateway --timeout=180s
+$K -n gateways rollout status deploy/site-gateway-nginx deploy/agent-gateway-nginx --timeout=180s
 
 if $mock; then
   echo "== a simulated Ollama behind the model route"

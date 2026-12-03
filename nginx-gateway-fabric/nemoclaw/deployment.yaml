@@ -1,5 +1,5 @@
 # NemoClaw v1 config: one OpenClaw agent whose policy sends every call into the cluster
-# through NGINX Gateway Fabric's agent-egress Gateway. The InferencePool on agent-egress
+# through NGINX Gateway Fabric's agent-gateway. The InferencePool on agent-gateway
 # :8000 is a second provider, so OpenShell adds the model key to the recap scripts'
 # summary requests too. common/nemoclaw.sh fills in the @...@ values.
 apiVersion: nemoclaw.nvidia.com/v1alpha1
@@ -25,14 +25,14 @@ spec:
     ollama-via-nginx:
       provider: openai
       api: openai-completions
-      endpoint: http://agent-egress-nginx.gateways.svc.cluster.local:80/v1
+      endpoint: http://agent-gateway-nginx.gateways.svc.cluster.local:80/v1
       credential: {env: NGF_MODEL_KEY}
-    # agent-egress :8000 -> the summarizer InferencePool (vLLM on CPU). recap/summarize.mjs
+    # agent-gateway :8000 -> the summarizer InferencePool (vLLM on CPU). recap/summarize.mjs
     # sends the provider's placeholder, and the supervisor swaps in the key.
     summarizer-pool:
       provider: openai
       api: openai-completions
-      endpoint: http://agent-egress-nginx.gateways.svc.cluster.local:8000/v1
+      endpoint: http://agent-gateway-nginx.gateways.svc.cluster.local:8000/v1
       credential: {env: NGF_MODEL_KEY}
   sandboxes:
     recap:
@@ -48,7 +48,7 @@ spec:
       network:
         tier: isolated
         # Beyond the model grant: node may GET the three feeds, and PUT the recap build
-        # to agent-egress.
+        # to agent-gateway.
         grants:
           feeds:
             endpoints:
@@ -59,7 +59,7 @@ spec:
               - path: /usr/local/bin/node
           recap-upload:
             endpoints:
-              - host: agent-egress-nginx.gateways.svc.cluster.local
+              - host: agent-gateway-nginx.gateways.svc.cluster.local
                 port: 80
                 protocol: rest
                 enforcement: enforce

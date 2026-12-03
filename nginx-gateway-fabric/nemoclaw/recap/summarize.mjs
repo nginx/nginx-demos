@@ -12,7 +12,7 @@
 
 import { readFile, writeFile } from 'node:fs/promises';
 
-const POOL = process.env.RECAP_POOL_URL ?? 'http://agent-egress-nginx.gateways.svc.cluster.local:8000/v1/chat/completions';
+const POOL = process.env.RECAP_POOL_URL ?? 'http://agent-gateway-nginx.gateways.svc.cluster.local:8000/v1/chat/completions';
 // Two CPU-bound vLLM replicas: two requests in flight keeps both busy.
 const CONCURRENCY = 2;
 const TIMEOUT_MS = 180000;

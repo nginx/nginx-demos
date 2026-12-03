@@ -2,13 +2,13 @@
 //
 //   node publish.mjs <site-dir>
 //
-// PUTs one gzipped tarball to agent-egress /inbox/<name>.tar.gz with the
+// PUTs one gzipped tarball to agent-gateway /inbox/<name>.tar.gz with the
 // upload key; recap-site's deployer validates it and swaps it live.
 
 import { execFileSync } from 'node:child_process';
 import { readFile } from 'node:fs/promises';
 
-const UPLOAD = process.env.RECAP_UPLOAD_URL ?? 'http://agent-egress-nginx.gateways.svc.cluster.local/inbox';
+const UPLOAD = process.env.RECAP_UPLOAD_URL ?? 'http://agent-gateway-nginx.gateways.svc.cluster.local/inbox';
 const KEY_FILE = process.env.RECAP_UPLOAD_KEY_FILE ?? new URL('./upload-key', import.meta.url).pathname;
 
 const siteDir = process.argv[2];

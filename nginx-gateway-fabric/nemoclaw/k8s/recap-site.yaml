@@ -1,11 +1,11 @@
 # recap-site: NGINX Open Source serving the site the agent publishes, and a deployer.
 #
 # The agent uploads its build as one gzipped tarball:
-#   PUT http://recap-site.recap.svc/inbox/<name>.tar.gz   (through NGF agent-egress)
+#   PUT http://recap-site.recap.svc/inbox/<name>.tar.gz   (through NGF agent-gateway)
 # NGINX's WebDAV module writes it to a temp file and renames it into the inbox,
 # so the deployer never sees a partial upload. The deployer validates and
 # publishes it as a new release and swaps `current` in one rename. NGINX serves
-# `current` read-only; NGF's edge Gateway publishes it on 127.0.0.1:8089.
+# `current` read-only; NGF's site-gateway publishes it on 127.0.0.1:8089.
 apiVersion: v1
 kind: Namespace
 metadata:
@@ -75,7 +75,7 @@ data:
       }
     }
 
-    # Upload endpoint. Reached only through NGF's agent-egress Gateway, which
+    # Upload endpoint. Reached only through NGF's agent-gateway, which
     # checks the key; a NetworkPolicy keeps everything else off this port.
     server {
       listen 8081;
@@ -316,8 +316,8 @@ spec:
     - { name: site, port: 80, targetPort: site }
     - { name: upload, port: 8081, targetPort: upload }
 ---
-# Only NGF's data planes reach the site: the edge Gateway serves port 8080 and
-# the agent-egress Gateway forwards uploads to 8081. NGF runs each Gateway's
+# Only NGF's data planes reach the site: the site-gateway serves port 8080 and
+# the agent-gateway forwards uploads to 8081. NGF runs each Gateway's
 # NGINX pods in the Gateway's namespace (both live in "gateways").
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
@@ -336,7 +336,7 @@ spec:
               kubernetes.io/metadata.name: gateways
           podSelector:
             matchLabels:
-              gateway.networking.k8s.io/gateway-name: edge
+              gateway.networking.k8s.io/gateway-name: site-gateway
       ports:
         - { port: 8080 }
     - from:
@@ -345,6 +345,6 @@ spec:
               kubernetes.io/metadata.name: gateways
           podSelector:
             matchLabels:
-              gateway.networking.k8s.io/gateway-name: agent-egress
+              gateway.networking.k8s.io/gateway-name: agent-gateway
       ports:
         - { port: 8081 }

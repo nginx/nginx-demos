@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # The daily recap as two OpenClaw cron jobs in the sandbox (Europe/Madrid time).
 #   06:45  recap-prepare  command job: fetch the feeds, summarize each item on the pool
-#   07:30  recap-publish  agent job: write the overview, render, and upload through agent-egress
+#   07:30  recap-publish  agent job: write the overview, render, and upload through agent-gateway
 # Idempotent: jobs are keyed by --declaration-key.
 set -euo pipefail
 source "$(dirname "$0")/common/env.sh"

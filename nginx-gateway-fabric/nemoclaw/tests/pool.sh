@@ -15,11 +15,11 @@ probe() {
 }
 pods() { $K -n summarizer get pods -l app=summarizer -o jsonpath='{range .items[*]}{.status.podIP} {.metadata.name}{"\n"}{end}'; }
 per_pod() {  # the last N pool calls in the access log, counted by the vLLM pod that served them
-  $K -n gateways logs deploy/agent-egress-nginx -c nginx --since=5m | grep '^{"time"' | grep ':8000"' | tail -"$1" \
+  $K -n gateways logs deploy/agent-gateway-nginx -c nginx --since=5m | grep '^{"time"' | grep ':8000"' | tail -"$1" \
     | python3 -c 'import json,sys,collections; c=collections.Counter(json.loads(l)["upstream"] for l in sys.stdin); print(dict(c))'
 }
 # shellcheck disable=SC2016  # expanded in the probe pod, not here
-REQ='P=http://agent-egress-nginx.gateways.svc.cluster.local:8000/v1/chat/completions
+REQ='P=http://agent-gateway-nginx.gateways.svc.cluster.local:8000/v1/chat/completions
 call() { curl -s -o /dev/null -w "%{http_code} " -X POST -H "Authorization: Bearer $(cat /k/model-key)" \
   -H "Content-Type: application/json" -d "{\"model\":\"summarizer\",\"messages\":[{\"role\":\"user\",\"content\":\"Summarize in one sentence: $1\"}],\"max_tokens\":40}" $P; }'
 
@@ -53,6 +53,6 @@ probe <<SH
 $REQ
 for i in 1 2 3 4; do call "fallback \$i"; done; echo
 SH
-$K -n gateways logs deploy/agent-egress-nginx -c nginx --since=2m 2>&1 | grep -m1 'fail-open' || true
+$K -n gateways logs deploy/agent-gateway-nginx -c nginx --since=2m 2>&1 | grep -m1 'fail-open' || true
 $K -n summarizer scale deploy/summarizer-epp --replicas=1 >/dev/null
 echo "(router back to one replica)"
