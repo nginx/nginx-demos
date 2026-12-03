@@ -4,7 +4,7 @@
 # llm-d-inference-sim serves the OpenAI API and publishes the vLLM metrics the llm-d router
 # scores pods on. This file replaces the two vLLM pods: same Deployment, labels, and port,
 # so the InferencePool, the router, and its certificate are unchanged. k8s/mock/ollama.yaml
-# replaces Ollama on the Mac.
+# replaces Ollama on the Docker host.
 apiVersion: apps/v1
 kind: Deployment
 metadata:

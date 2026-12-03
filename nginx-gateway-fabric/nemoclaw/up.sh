@@ -3,7 +3,7 @@
 # recap-site, the summarizer InferencePool, and NemoClaw's OpenClaw sandbox, whose policy
 # sends every call it makes through the agent-egress Gateway. Safe to re-run.
 #
-#   ./up.sh          the demo: Ollama on the Mac, two vLLM pods, and NemoClaw
+#   ./up.sh          the demo: Ollama on the Docker host, two vLLM pods, and NemoClaw
 #   ./up.sh --mock   simulated models (llm-d-inference-sim) in place of Ollama and vLLM, and
 #                    no NemoClaw: everything NGINX does, without a GPU or a NemoClaw build.
 #                    tests/mock.sh tests it.
@@ -125,5 +125,4 @@ common/recap-install.sh
 ./recap-schedule.sh
 
 echo "The demo is up. The site: http://127.0.0.1:${SITE_PORT}/  Try: ./try.sh"
-echo "To keep it running daily on a laptop that sleeps, install launchd/ (see the file);"
-echo "it runs recover.sh, which also catches up on a recap the Mac slept through."
+echo "To keep it running daily, run recover.sh each morning (README.md, Keeping it running)."

@@ -2,7 +2,7 @@
 # Run the source-built nemoclaw CLI against deployment.yaml. Usage: common/nemoclaw.sh plan|apply|destroy [args]
 set -euo pipefail
 source "$(dirname "$0")/env.sh"
-: "${NEMOCLAW_BIN:?set NEMOCLAW_BIN to the dist/darwin_arm64/bin folder of a NemoClaw build, see common/build-nemoclaw.md}"
+: "${NEMOCLAW_BIN:?set NEMOCLAW_BIN to the dist/<os>_<arch>/bin folder of a NemoClaw build, see common/build-nemoclaw.md}"
 : "${NEMOCLAW_AGENT_IMAGE_METADATA:=$DEMO/images/openclaw.metadata.json}"
 export PATH="$NEMOCLAW_BIN:$PATH" NEMOCLAW_DISABLE_TELEMETRY=1
 export NEMOCLAW_CLUSTER_KUBECONFIG="$HOME/.kube/config" NEMOCLAW_AGENT_IMAGE_METADATA

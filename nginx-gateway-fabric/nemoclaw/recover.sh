@@ -1,14 +1,15 @@
 #!/usr/bin/env bash
 # Bring the recap agent back after its sandbox died, and catch up on a missed recap.
 #
-# OpenShell suspends a sandbox whose pod disappears and doesn't restart it. On a Mac,
-# that happens every night the lid is closed: the sandbox's token expires during sleep.
+# OpenShell suspends a sandbox whose pod disappears and doesn't restart it. The pod goes
+# away when its supervisor exits, for example after the host sleeps or the kind node is
+# paused long enough for the supervisor's one-hour token to expire.
 # `nemoclaw apply` replaces the sandbox, which starts from the image, so the recap
 # toolkit and cron jobs are installed again afterwards. Then, if it's past the 07:30
 # slot and no recap was uploaded today, both jobs run now.
 #
-# Does nothing when the sandbox is healthy and today's recap is out.
-# launchd/com.nemoclaw.ngf-recover.plist runs it daily at 06:30, or at wake.
+# Does nothing when the sandbox is healthy and today's recap is out, so it's safe to run
+# from cron each morning (see README.md, Keeping it running).
 set -euo pipefail
 source "$(dirname "$0")/common/env.sh"
 cd "$DEMO"
@@ -34,7 +35,12 @@ recap_published_today() {
   local up
   up="$(curl -sf -m 5 "http://127.0.0.1:${SITE_PORT}/build.txt" | sed -n 's/^upload: recap-\([0-9]\{8\}T[0-9]\{6\}Z\).*/\1/p')"
   [ -n "$up" ] || return 1
-  [ "$(TZ=Europe/Madrid date -r "$(TZ=UTC date -j -f %Y%m%dT%H%M%SZ "$up" +%s)" +%Y%m%d)" = "$(TZ=Europe/Madrid date +%Y%m%d)" ]
+  # The upload's UTC time as a date in Madrid, the jobs' time zone. python3 rather than
+  # date(1), whose options for parsing a time differ between GNU, BSD, and busybox.
+  [ "$(python3 -c '
+import sys, datetime, zoneinfo
+t = datetime.datetime.strptime(sys.argv[1], "%Y%m%dT%H%M%SZ").replace(tzinfo=datetime.timezone.utc)
+print(t.astimezone(zoneinfo.ZoneInfo("Europe/Madrid")).strftime("%Y%m%d"))' "$up")" = "$(TZ=Europe/Madrid date +%Y%m%d)" ]
 }
 
 if ! sandbox_running; then

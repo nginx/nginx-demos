@@ -2,7 +2,7 @@
 #
 #   edge          http://127.0.0.1:8089/  -> recap site (NodePort 30089, mapped by kind)
 #   agent-egress  in-cluster only: everything the agent sandbox may call.
-#       :80   POST /v1/chat/completions, GET /v1/models -> Ollama on the Mac
+#       :80   POST /v1/chat/completions, GET /v1/models -> Ollama on the Docker host
 #             PUT  /inbox/<name>.tar.gz                 -> recap-site upload
 #       :8000 /v1/*                                     -> InferencePool "summarizer"
 #
@@ -133,7 +133,7 @@ spec:
         namespaces:
           from: Same
 ---
-# Ollama on the Mac, as Docker Desktop names it.
+# Ollama on the Docker host, by the name Docker gives the host.
 apiVersion: v1
 kind: Service
 metadata:

@@ -22,7 +22,8 @@ cleanup() {
 }
 trap cleanup EXIT
 
-# lines <array>: read stdin into the array, one element per line (bash 3.2 has no mapfile).
+# lines <array>: read stdin into the array, one element per line. Not mapfile, which
+# bash before 4.0 doesn't have.
 lines() { local _l; eval "$1=()"; while IFS= read -r _l; do eval "$1+=(\"\$_l\")"; done; }
 
 # probe <namespace>: run the shell script on stdin in a curl pod; the keys are in /k.

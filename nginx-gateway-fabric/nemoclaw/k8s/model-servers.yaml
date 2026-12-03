@@ -2,7 +2,7 @@
 # NGF's InferencePool asks the llm-d router (endpoint picker) which pod gets
 # each request, based on the queue and KV-cache metrics vLLM publishes.
 #
-# Measured on this Mac (M5 Pro, Docker Desktop): ~6.3 GiB per replica, ~4.4 s
+# Measured on an 18-core arm64 host: ~6.3 GiB per replica, ~4.4 s
 # for a one-sentence summary, ~6 s for 4 concurrent ones (vLLM batches them).
 apiVersion: v1
 kind: Namespace

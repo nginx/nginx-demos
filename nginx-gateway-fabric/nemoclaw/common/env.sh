@@ -8,7 +8,6 @@ REG_NAME=kind-registry-ngf
 REG_PORT=5002
 SITE_PORT=8089
 K="kubectl --context ${CTX}"
-export PATH="/usr/local/bin:/opt/homebrew/bin:$PATH"
 
 # Make the keys on first use. Scripts read them from these files and never print them.
 mkdir -p "$DEMO/secrets"

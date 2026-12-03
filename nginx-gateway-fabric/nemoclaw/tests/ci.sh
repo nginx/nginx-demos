@@ -2,7 +2,7 @@
 # shellcheck disable=SC2016  # the in_alpine scripts expand inside the container
 # Smoke test for CI: static checks and recap-site's deployer, with no cluster. The demo
 # needs a GPU model and a NemoClaw build; its cluster test with simulated models,
-# ./up.sh --mock and then tests/mock.sh, takes longer than a CI job allows and runs on a Mac.
+# ./up.sh --mock and then tests/mock.sh, takes longer than a CI job allows.
 # Run from the repo root with .github/scripts/smoke.sh nginx-gateway-fabric/nemoclaw.
 set -euo pipefail
 cd "$(dirname "$0")/.."

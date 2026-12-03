@@ -2,24 +2,24 @@
 
 [NVIDIA NemoClaw](https://github.com/NVIDIA/NemoClaw) runs an AI agent, [OpenClaw](https://github.com/openclaw/openclaw) by default, in an [NVIDIA OpenShell](https://github.com/NVIDIA/OpenShell) sandbox. NemoClaw's v1 branch adds a Kubernetes mode, and this demo runs it there with [NGINX Gateway Fabric](https://github.com/nginx/nginx-gateway-fabric) as the agent's gateway.
 
-The agent publishes a daily recap of three news feeds as a small website. The sandbox's policy sends every call it makes through one Gateway, `agent-egress`, which fronts the agent's model, a pool of small models that writes the per-item summaries, and the site the agent publishes to. NGINX checks a key on every model call, caps how many run at once on the GPU, logs each one as a JSON line, and accepts the agent's uploads. A second Gateway, `edge`, serves the site to the browser.
+The agent publishes a daily recap of three news feeds as a small website. The sandbox's policy sends every call the agent makes through one Gateway, `agent-egress`, which fronts the agent's model, a pool of small models that writes the per-item summaries, and the site the agent publishes to. NGINX checks a key on every model call, caps how many model calls run at once on the GPU, logs each call as a JSON line, and accepts the agent's uploads. A second Gateway, `edge`, serves the site to the browser.
 
-Everything runs on a Mac: a local [kind](https://kind.sigs.k8s.io/) cluster, with the agent's model in [Ollama](https://ollama.com) on the Mac's GPU, and two [vLLM](https://github.com/vllm-project/vllm) pods on CPU in the cluster for the summaries.
+The cluster is a local [kind](https://kind.sigs.k8s.io/) cluster. The agent's model runs in [Ollama](https://ollama.com) on the Docker host's GPU, outside the cluster, and two [vLLM](https://github.com/vllm-project/vllm) pods run on CPU in the cluster for the summaries.
 
 | Gateway | Listener | Route | Backend |
 |---|---|---|---|
-| `agent-egress` | `:80` | `POST /v1/chat/completions`, `GET /v1/models`, with a key check and a cap of two calls in flight | Ollama on the Mac |
+| `agent-egress` | `:80` | `POST /v1/chat/completions`, `GET /v1/models`, with a key check and a cap of two calls in flight | Ollama, on the Docker host |
 | `agent-egress` | `:80` | `PUT /inbox/<name>.tar.gz`, with a separate upload key and a 20 MB body limit | recap-site |
 | `agent-egress` | `:8000` | `POST /v1/chat/completions`, `GET /v1/models`, with the key check | InferencePool of two vLLM pods, behind the llm-d router |
 | `edge` | `:80` (NodePort 30089) | `GET` and `HEAD` | recap-site, on <http://127.0.0.1:8089/> |
 
 ## Requirements
 
-- A Mac with Apple silicon, and Docker Desktop with the containerd image store and about 16 GB of memory.
-- `kind`, `kubectl`, `helm`, and Ollama with the agent's model:
+- Docker with the containerd image store and about 16 GB of memory for its containers. The cluster reaches Ollama as `host.docker.internal`, the name Docker gives its host.
+- [`kind`](https://kind.sigs.k8s.io/docs/user/quick-start/#installation), [`kubectl`](https://kubernetes.io/docs/tasks/tools/), and [`helm`](https://helm.sh/docs/intro/install/).
+- [Ollama](https://ollama.com/download) on the Docker host, with a GPU and the agent's model:
 
   ```console
-  brew install kind kubectl helm ollama
   ollama pull qwen3.6:35b-a3b-nvfp4
   ```
 
@@ -27,7 +27,7 @@ Everything runs on a Mac: a local [kind](https://kind.sigs.k8s.io/) cluster, wit
 
   ```console
   export NEMOCLAW_SRC=/path/to/NemoClaw
-  export NEMOCLAW_BIN=$NEMOCLAW_SRC/dist/darwin_arm64/bin
+  export NEMOCLAW_BIN=$NEMOCLAW_SRC/dist/<os>_<arch>/bin   # the folder the build made
   ```
 
 ## Quick start
@@ -65,7 +65,7 @@ Everything runs on a Mac: a local [kind](https://kind.sigs.k8s.io/) cluster, wit
 tests/mock.sh
 ```
 
-It needs about 4 GB of Docker's memory, and nothing on the Mac besides Docker, `kind`, `kubectl`, and `helm`. `tests/ci.sh` is the repository's CI smoke test: it runs without a cluster, parses every manifest, and tests recap-site's deployer on crafted uploads (`tests/deployer.sh`).
+It needs about 4 GB of Docker's memory, and nothing besides Docker, `kind`, `kubectl`, and `helm`. `tests/ci.sh` is the repository's CI smoke test: it runs without a cluster, parses every manifest, and tests recap-site's deployer on crafted uploads (`tests/deployer.sh`).
 
 ## The blog series
 
@@ -95,7 +95,6 @@ tests/               what try.sh runs, tests/mock.sh for mock mode, and tests/ci
 up.sh, try.sh, down.sh
 recap-schedule.sh    the two daily cron jobs in the sandbox
 recover.sh           replaces a dead sandbox and catches up on a missed recap
-launchd/             a LaunchAgent that runs recover.sh each morning
 ```
 
 ## Names, ports, and keys
@@ -108,12 +107,18 @@ The model key and the upload key are made on first run into `secrets/` (gitignor
 
 Two OpenClaw cron jobs in the sandbox build the recap each morning, Europe/Madrid time:
 
-1. At 06:45, a command job fetches the three feeds and sends each item to the InferencePool for a one-sentence summary.
-2. At 07:30, an agent job reads the digest, writes an overview and a short summary per feed, and runs a script that renders the page and uploads it through `agent-egress`.
+1. At 06:45, a job runs a script that fetches the three feeds and sends each item to the InferencePool for a one-sentence summary. This job doesn't use the agent.
+2. At 07:30, a second job prompts the agent. The agent reads the summarized items, writes an overview and a short summary of each feed, and runs a script that renders the page and uploads it through `agent-egress`.
 
-## Keeping it running on a laptop
+## Keeping it running
 
-OpenShell suspends a sandbox whose pod dies, and doesn't restart it. On a Mac, that happens every night the lid is closed: the sandbox's token expires during sleep. `recover.sh` replaces the sandbox, reinstalls the recap toolkit and its cron jobs, and runs the day's recap if the Mac slept through it. [`launchd/`](launchd/) has a LaunchAgent that runs it at 06:30 or on wake.
+OpenShell suspends a sandbox whose pod dies, and doesn't restart it. The sandbox's supervisor renews a one-hour token, and if the host sleeps or the kind node is paused through a renewal, the supervisor exits and takes the pod with it. `recover.sh` replaces the sandbox, reinstalls the recap toolkit and its cron jobs, and runs the day's recap if the scheduled run was missed. It does nothing when everything is healthy, so it's safe to run every morning before the first job, from cron or any scheduler on the host. The scheduler needs `NEMOCLAW_BIN` set, and a `PATH` that includes `kubectl`, `kind`, `helm`, and `python3`, as in this crontab:
+
+```console
+PATH=/usr/local/bin:/usr/bin:/bin
+NEMOCLAW_BIN=/path/to/NemoClaw/dist/<os>_<arch>/bin
+30 6 * * * /path/to/nemoclaw/recover.sh >> /path/to/nemoclaw/build/recover.log 2>&1
+```
 
 ## Versions
 
