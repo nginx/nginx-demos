@@ -1,0 +1,17 @@
+# One-node kind cluster. The node image is the one NemoClaw v1's CI pins.
+kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+name: nemoclaw-ngf
+nodes:
+  - role: control-plane
+    image: kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5
+    extraPortMappings:
+      # The site-gateway's NodePort: the recap site on http://127.0.0.1:8089/
+      - containerPort: 30089
+        hostPort: 8089
+        listenAddress: 127.0.0.1
+containerdConfigPatches:
+  # Pods pull localhost:5002/<image> from the local registry (kind's local-registry pattern).
+  - |-
+    [plugins."io.containerd.cri.v1.images".registry]
+      config_path = "/etc/containerd/certs.d"

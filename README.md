@@ -42,6 +42,7 @@ Each demo might have unique deployment requirements. Please refer to each indivi
 |-----|-----------|-----|
 |[NGINX Gateway Fabric inference governance with Kyverno](nginx-gateway-fabric/inference-governance-with-kyverno/)|Kyverno CEL policies that govern AI inference traffic on NGINX Gateway Fabric and the Gateway API Inference Extension: model access, GPU cost attribution and failure modes, with the KyvernoCon NA 2026 slides and recordings|@alessfg @ciarams87|
 |[NGINX Gateway Fabric traffic splitting](nginx-gateway-fabric/traffic-splitting/)|Simple overview of configuring NGINX Gateway Fabric to route traffic within Kubernetes|@sjberman|
+|[NGINX Gateway Fabric with NVIDIA NemoClaw](nginx-gateway-fabric/nemoclaw/)|An NVIDIA NemoClaw agent on Kubernetes whose sandbox policy sends every call through NGINX Gateway Fabric, which checks the agent's model key, caps GPU load, logs each call, accepts its uploads, and balances an InferencePool of small models, on a local kind cluster|@alessfg|
 
 ### NGINX Ingress Controller (NIC)
 

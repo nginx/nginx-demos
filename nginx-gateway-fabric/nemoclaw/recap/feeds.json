@@ -1,0 +1,5 @@
+[
+  { "name": "NGINX Blog", "url": "https://blog.nginx.org/feed" },
+  { "name": "nginx.org News", "url": "https://nginx.org/index.rss" },
+  { "name": "Hacker News", "url": "https://hnrss.org/frontpage" }
+]

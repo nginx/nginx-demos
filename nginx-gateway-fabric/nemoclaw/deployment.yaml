@@ -1,0 +1,88 @@
+# NemoClaw v1 config: one OpenClaw agent whose policy sends every call into the cluster
+# through NGINX Gateway Fabric's agent-gateway. The InferencePool on agent-gateway
+# :8000 is a second provider, so OpenShell adds the model key to the recap scripts'
+# summary requests too. common/nemoclaw.sh fills in the @...@ values.
+apiVersion: nemoclaw.nvidia.com/v1alpha1
+kind: NemoClawConfig
+metadata:
+  name: recap
+  uid: @NEMOCLAW_UID@
+spec:
+  gateway:
+    management: managed
+    runtime:
+      provider: kubernetes
+    endpoint: https://127.0.0.1:17681
+    kubernetes:
+      kubeconfig: {env: NEMOCLAW_CLUSTER_KUBECONFIG}
+      context: kind-nemoclaw-ngf
+      namespace: nemoclaw
+      authentication:
+        profile: development
+  inferenceProviders:
+    # OpenShell stores the key and adds it to each request as "Authorization: Bearer",
+    # and NGINX checks it.
+    ollama-via-nginx:
+      provider: openai
+      api: openai-completions
+      endpoint: http://agent-gateway-nginx.gateways.svc.cluster.local:80/v1
+      credential: {env: NGF_MODEL_KEY}
+    # agent-gateway :8000 -> the summarizer InferencePool (vLLM on CPU). recap/summarize.mjs
+    # sends the provider's placeholder, and the supervisor swaps in the key.
+    summarizer-pool:
+      provider: openai
+      api: openai-completions
+      endpoint: http://agent-gateway-nginx.gateways.svc.cluster.local:8000/v1
+      credential: {env: NGF_MODEL_KEY}
+  sandboxes:
+    recap:
+      harness:
+        kind: nvidia.fabric.openclaw
+        settings:
+          interfaces:
+            dashboard:
+              port: 18799
+      image:
+        metadata: {env: NEMOCLAW_AGENT_IMAGE_METADATA}
+        ref: @OPENCLAW_IMAGE@
+      network:
+        tier: isolated
+        # Beyond the model grant: node may GET the three feeds, and PUT the recap build
+        # to agent-gateway.
+        grants:
+          feeds:
+            endpoints:
+              - { host: blog.nginx.org, port: 443, protocol: rest, enforcement: enforce, access: read-only }
+              - { host: nginx.org, port: 443, protocol: rest, enforcement: enforce, access: read-only }
+              - { host: hnrss.org, port: 443, protocol: rest, enforcement: enforce, access: read-only }
+            binaries:
+              - path: /usr/local/bin/node
+          recap-upload:
+            endpoints:
+              - host: agent-gateway-nginx.gateways.svc.cluster.local
+                port: 80
+                protocol: rest
+                enforcement: enforce
+                rules:
+                  - allow:
+                      method: PUT
+                      path: /inbox/**
+            binaries:
+              - path: /usr/local/bin/node
+      agent:
+        name: recap
+        inference:
+          default: primary
+          routes:
+            - name: primary
+              providerRef: ollama-via-nginx
+              overrides:
+                model: qwen3.6:35b-a3b-nvfp4
+                maxTokens: 8192
+            # Not used by the agent itself; it attaches the pool's provider so the recap
+            # scripts can reach it.
+            - name: summarizer
+              providerRef: summarizer-pool
+              overrides:
+                model: summarizer
+                maxTokens: 512
